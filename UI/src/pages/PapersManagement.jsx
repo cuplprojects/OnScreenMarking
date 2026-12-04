@@ -609,19 +609,42 @@ export default function PapersManagement({ isTab = false }) {
     }
     if (selectedPaperIds.length === 0) return message.error("Select target papers first");
 
-    const evaluatedSelectedPapers = papers.filter(
-      p => selectedPaperIds.includes(p.paperId) && Number(p.evaluatedCopiesCount ?? 0) > 0
+    const selectedPapersList = papers.filter(p => selectedPaperIds.includes(p.paperId));
+    if (selectedPapersList.length > 1) {
+      const refQ = Number(selectedPapersList[0].totalQuestions ?? 0);
+      const refM = parseFloat(selectedPapersList[0].maxMarks ?? 0) || 0;
+      const hasMismatch = selectedPapersList.some(
+        p => Number(p.totalQuestions ?? 0) !== refQ || Math.abs((parseFloat(p.maxMarks ?? 0) || 0) - refM) > 0.01
+      );
+      if (hasMismatch) {
+        return message.error("Selected papers have different Total Questions or Max Marks. Only papers with the same Total Questions and Max Marks can be allocated sections together.");
+      }
+    }
+
+    const evaluatedSelectedPapers = selectedPapersList.filter(
+      p => Number(p.evaluatedCopiesCount ?? 0) > 0
     );
     if (evaluatedSelectedPapers.length > 0) {
       const evalCount = evaluatedSelectedPapers.reduce((sum, p) => sum + Number(p.evaluatedCopiesCount || 0), 0);
       return message.error(`${evalCount} copie(s) are already evaluated. Cannot update section batch.`);
     }
 
+    const commonTotalQ = selectedPapersList.length > 0 ? Number(selectedPapersList[0].totalQuestions ?? 0) : 0;
+    const commonMaxMarks = selectedPapersList.length > 0 ? (parseFloat(selectedPapersList[0].maxMarks ?? 0) || 0) : 0;
+
     setImportingSections(true);
     try {
       if (importSectionMode === 'master') {
         if (selectedMasterSectionIds.length === 0) {
           message.error("Please select at least one Master Section to import");
+          setImportingSections(false);
+          return;
+        }
+        const selectedMasters = safeSectionMasters.filter(m => selectedMasterSectionIds.includes(m.id));
+        const masterTotalQ = selectedMasters.reduce((sum, m) => sum + getSecQuestionsCount(m), 0);
+        const masterTotalM = selectedMasters.reduce((sum, m) => sum + getSecTotalMarks(m), 0);
+        if ((commonTotalQ > 0 && masterTotalQ !== commonTotalQ) || (commonMaxMarks > 0 && Math.abs(masterTotalM - commonMaxMarks) > 0.01)) {
+          message.error(`Selected batch (${masterTotalQ} Qs, ${masterTotalM} Marks) must match the selected paper(s) (${commonTotalQ} Qs, ${commonMaxMarks} Marks).`);
           setImportingSections(false);
           return;
         }
@@ -637,6 +660,16 @@ export default function PapersManagement({ isTab = false }) {
           message.error("Select a source paper");
           setImportingSections(false);
           return;
+        }
+        const sourcePaperObj = papers.find(p => p.paperId === parseInt(sourcePaperId, 10));
+        if (sourcePaperObj) {
+          const srcQ = Number(sourcePaperObj.totalQuestions ?? 0);
+          const srcM = parseFloat(sourcePaperObj.maxMarks ?? 0) || 0;
+          if ((commonTotalQ > 0 && srcQ !== commonTotalQ) || (commonMaxMarks > 0 && Math.abs(srcM - commonMaxMarks) > 0.01)) {
+            message.error(`Source paper (${srcQ} Qs, ${srcM} Marks) must have the same Total Questions and Max Marks as the target paper(s) (${commonTotalQ} Qs, ${commonMaxMarks} Marks).`);
+            setImportingSections(false);
+            return;
+          }
         }
         await sectionService.importSections({
           projectId: projectId ? parseInt(projectId, 10) : null,
@@ -2535,7 +2568,21 @@ export default function PapersManagement({ isTab = false }) {
                           {/* Bulk section allocation (shown only when papers selected) */}
                           {selectedPaperIds.length > 0 && !isProjectInactive && (
                             <button
-                              onClick={() => setShowImportSectionsModal(true)}
+                              onClick={() => {
+                                const selectedPapersList = papers.filter(p => selectedPaperIds.includes(p.paperId));
+                                if (selectedPapersList.length > 1) {
+                                  const refQ = Number(selectedPapersList[0].totalQuestions ?? 0);
+                                  const refM = parseFloat(selectedPapersList[0].maxMarks ?? 0) || 0;
+                                  const hasMismatch = selectedPapersList.some(
+                                    p => Number(p.totalQuestions ?? 0) !== refQ || Math.abs((parseFloat(p.maxMarks ?? 0) || 0) - refM) > 0.01
+                                  );
+                                  if (hasMismatch) {
+                                    message.error("Selected papers have different Total Questions or Max Marks. Only papers with the same Total Questions and Max Marks can be allocated sections together.");
+                                    return;
+                                  }
+                                }
+                                setShowImportSectionsModal(true);
+                              }}
                               className="animate-in fade-in slide-in-from-right-2 duration-200 bg-amber-500 hover:bg-amber-600 text-white font-extrabold text-[10px] uppercase tracking-wider px-3 py-2 rounded-lg transition-all shadow-sm flex items-center gap-1.5 whitespace-nowrap"
                               title="Allocate Sections to Selected"
                             >
@@ -4628,8 +4675,14 @@ export default function PapersManagement({ isTab = false }) {
                 {/* Import Sections Modal */}
                 {/* ------------------------------------------------------------------ */}
                 {showImportSectionsModal && (() => {
-                  const evaluatedSelectedPapers = papers.filter(
-                    p => selectedPaperIds.includes(p.paperId) && Number(p.evaluatedCopiesCount ?? 0) > 0
+                  const selectedPapersList = papers.filter(p => selectedPaperIds.includes(p.paperId));
+                  const refTotalQ = selectedPapersList.length > 0 ? Number(selectedPapersList[0].totalQuestions ?? 0) : 0;
+                  const refMaxMarks = selectedPapersList.length > 0 ? (parseFloat(selectedPapersList[0].maxMarks ?? 0) || 0) : 0;
+                  const hasPaperSpecsMismatch = selectedPapersList.length > 1 && selectedPapersList.some(
+                    p => Number(p.totalQuestions ?? 0) !== refTotalQ || Math.abs((parseFloat(p.maxMarks ?? 0) || 0) - refMaxMarks) > 0.01
+                  );
+                  const evaluatedSelectedPapers = selectedPapersList.filter(
+                    p => Number(p.evaluatedCopiesCount ?? 0) > 0
                   );
                   const hasEvaluatedTargetPaper = evaluatedSelectedPapers.length > 0;
                   const totalEvaluatedTargetCopies = evaluatedSelectedPapers.reduce(
@@ -4651,6 +4704,15 @@ export default function PapersManagement({ isTab = false }) {
                           <X size={18} />
                         </button>
                       </div>
+
+                      {hasPaperSpecsMismatch && (
+                        <div className="mx-4 md:mx-6 mt-4 p-3 rounded-xl bg-red-50 border border-red-200 flex items-start gap-2.5">
+                          <AlertCircle size={16} className="text-red-600 shrink-0 mt-0.5" />
+                          <div className="text-[11px] font-bold text-red-900 leading-snug">
+                            Selected papers have different Total Questions or Max Marks. Only papers with matching Total Questions and Max Marks can be allocated sections together.
+                          </div>
+                        </div>
+                      )}
 
                       {hasEvaluatedTargetPaper && (
                         <div className="mx-4 md:mx-6 mt-4 p-3 rounded-xl bg-amber-50 border border-amber-200 flex items-start gap-2.5">
@@ -4698,13 +4760,20 @@ export default function PapersManagement({ isTab = false }) {
                                 <p className="text-xs text-gray-400 text-center py-4">No master sections available.</p>
                               ) : (
                                 (() => {
-                                  const selectedPapersList = papers.filter(p => selectedPaperIds.includes(p.paperId));
-                                  const commonTotalQ = selectedPapersList.length > 0 && selectedPapersList.every(p => (p.totalQuestions || 0) === (selectedPapersList[0].totalQuestions || 0))
-                                    ? (selectedPapersList[0].totalQuestions || 0)
+                                  const commonTotalQ = !hasPaperSpecsMismatch && selectedPapersList.length > 0
+                                    ? Number(selectedPapersList[0].totalQuestions ?? 0)
                                     : 0;
-                                  const commonMaxMarks = selectedPapersList.length > 0 && selectedPapersList.every(p => (parseFloat(p.maxMarks) || 0) === (parseFloat(selectedPapersList[0].maxMarks) || 0))
-                                    ? (parseFloat(selectedPapersList[0].maxMarks) || 0)
+                                  const commonMaxMarks = !hasPaperSpecsMismatch && selectedPapersList.length > 0
+                                    ? (parseFloat(selectedPapersList[0].maxMarks ?? 0) || 0)
                                     : 0;
+
+                                  if (hasPaperSpecsMismatch) {
+                                    return (
+                                      <p className="text-xs text-red-600 font-semibold text-center py-6">
+                                        Cannot load batches because selected papers have different Total Questions or Max Marks.
+                                      </p>
+                                    );
+                                  }
 
                                   // Group masters by batchId with deduplication
                                   const batchGroups = {};
@@ -4973,8 +5042,16 @@ export default function PapersManagement({ isTab = false }) {
                                 required={importSectionMode === 'paper'}
                               >
                                 <option value="">-- Select a configured paper --</option>
-                                {papers.filter(p => p.isSectionsConfigured && !selectedPaperIds.includes(p.paperId)).map(p => (
-                                  <option key={p.paperId} value={p.paperId}>{p.paperCode} - {p.paperName}</option>
+                                {papers.filter(p =>
+                                  p.isSectionsConfigured &&
+                                  !selectedPaperIds.includes(p.paperId) &&
+                                  !hasPaperSpecsMismatch &&
+                                  (refTotalQ <= 0 || Number(p.totalQuestions ?? 0) === refTotalQ) &&
+                                  (refMaxMarks <= 0 || Math.abs((parseFloat(p.maxMarks ?? 0) || 0) - refMaxMarks) <= 0.01)
+                                ).map(p => (
+                                  <option key={p.paperId} value={p.paperId}>
+                                    {p.paperCode} - {p.paperName} ({p.totalQuestions} Qs, {p.maxMarks} Marks)
+                                  </option>
                                 ))}
                               </select>
                             </div>
