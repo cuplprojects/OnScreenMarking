@@ -231,6 +231,7 @@ export default function PapersManagement({ isTab = false }) {
   });
 
   const [selectedPaperIds, setSelectedPaperIds] = useState([]);
+  const [selectionRefSpecs, setSelectionRefSpecs] = useState(null);
   const [activeInnerTab, setActiveInnerTab] = useState('papers-sections'); // 'papers-sections' | 'import-papers' | 'bulk-import'
 
   // Import functionality state
@@ -573,19 +574,108 @@ export default function PapersManagement({ isTab = false }) {
     if (subjectId) setSelectedSubjects([parseInt(subjectId, 10)]);
   }, [searchParams]);
 
-  // Bulk Selection
+  // Bulk Selection (enforce matching Total Questions & Max Marks once a paper is checked)
+  useEffect(() => {
+    if (selectedPaperIds.length === 0) {
+      if (selectionRefSpecs !== null) setSelectionRefSpecs(null);
+    } else if (!selectionRefSpecs) {
+      const firstMatch = papers.find(p => selectedPaperIds.includes(p.paperId));
+      if (firstMatch) {
+        setSelectionRefSpecs({
+          totalQuestions: Number(firstMatch.totalQuestions ?? 0),
+          maxMarks: parseFloat(firstMatch.maxMarks ?? 0) || 0
+        });
+      }
+    }
+  }, [selectedPaperIds, papers, selectionRefSpecs]);
+
+  const activeSelectionSpecs = useMemo(() => {
+    if (selectedPaperIds.length === 0) return null;
+    if (selectionRefSpecs) return selectionRefSpecs;
+    const firstMatch = papers.find(p => selectedPaperIds.includes(p.paperId));
+    if (!firstMatch) return null;
+    return {
+      totalQuestions: Number(firstMatch.totalQuestions ?? 0),
+      maxMarks: parseFloat(firstMatch.maxMarks ?? 0) || 0
+    };
+  }, [selectedPaperIds, selectionRefSpecs, papers]);
+
+  const isPaperSelectable = useCallback((paper) => {
+    if (!activeSelectionSpecs) return true;
+    const pQ = Number(paper.totalQuestions ?? 0);
+    const pM = parseFloat(paper.maxMarks ?? 0) || 0;
+    return pQ === activeSelectionSpecs.totalQuestions && Math.abs(pM - activeSelectionSpecs.maxMarks) <= 0.01;
+  }, [activeSelectionSpecs]);
+
+  const hasMixedSpecsOnPage = useMemo(() => {
+    if (papers.length <= 1) return false;
+    const refQ = Number(papers[0].totalQuestions ?? 0);
+    const refM = parseFloat(papers[0].maxMarks ?? 0) || 0;
+    return papers.some(p => Number(p.totalQuestions ?? 0) !== refQ || Math.abs((parseFloat(p.maxMarks ?? 0) || 0) - refM) > 0.01);
+  }, [papers]);
+
+  const eligiblePagePaperIds = useMemo(
+    () => papers.filter(isPaperSelectable).map(p => p.paperId),
+    [papers, isPaperSelectable]
+  );
+
+  const isAllEligibleSelected = useMemo(
+    () => eligiblePagePaperIds.length > 0 && eligiblePagePaperIds.every(id => selectedPaperIds.includes(id)),
+    [eligiblePagePaperIds, selectedPaperIds]
+  );
+
   const toggleSelectAll = () => {
-    if (selectedPaperIds.length === papers.length) {
-      setSelectedPaperIds([]);
-    } else {
-      setSelectedPaperIds(papers.map(p => p.paperId));
+    if (selectedPaperIds.length > 0) {
+      if (isAllEligibleSelected) {
+        setSelectedPaperIds(prev => prev.filter(id => !eligiblePagePaperIds.includes(id)));
+      } else {
+        setSelectedPaperIds(prev => Array.from(new Set([...prev, ...eligiblePagePaperIds])));
+      }
+      return;
+    }
+
+    if (hasMixedSpecsOnPage) {
+      message.warning("Papers on this page have different Total Questions or Max Marks. Select one paper first to select matching papers.");
+      return;
+    }
+
+    setSelectedPaperIds(papers.map(p => p.paperId));
+    if (papers.length > 0) {
+      setSelectionRefSpecs({
+        totalQuestions: Number(papers[0].totalQuestions ?? 0),
+        maxMarks: parseFloat(papers[0].maxMarks ?? 0) || 0
+      });
     }
   };
 
   const toggleSelectPaper = (id) => {
-    setSelectedPaperIds(prev =>
-      prev.includes(id) ? prev.filter(pId => pId !== id) : [...prev, id]
-    );
+    const targetPaper = papers.find(p => p.paperId === id);
+    if (selectedPaperIds.includes(id)) {
+      const next = selectedPaperIds.filter(pId => pId !== id);
+      setSelectedPaperIds(next);
+      if (next.length === 0) {
+        setSelectionRefSpecs(null);
+      }
+      return;
+    }
+
+    if (selectedPaperIds.length === 0) {
+      if (targetPaper) {
+        setSelectionRefSpecs({
+          totalQuestions: Number(targetPaper.totalQuestions ?? 0),
+          maxMarks: parseFloat(targetPaper.maxMarks ?? 0) || 0
+        });
+      }
+      setSelectedPaperIds([id]);
+      return;
+    }
+
+    if (targetPaper && !isPaperSelectable(targetPaper)) {
+      message.warning("Only papers with the same Total Questions and Max Marks can be selected together.");
+      return;
+    }
+
+    setSelectedPaperIds(prev => (prev.includes(id) ? prev : [...prev, id]));
   };
 
   const toggleSubject = (id) => {
@@ -2776,9 +2866,21 @@ export default function PapersManagement({ isTab = false }) {
                                   <th className="px-3 py-3.5 w-10 text-center border-b border-gray-100">
                                     <input
                                       type="checkbox"
-                                      checked={selectedPaperIds.length === papers.length && papers.length > 0}
+                                      checked={isAllEligibleSelected && papers.length > 0}
+                                      disabled={selectedPaperIds.length === 0 && hasMixedSpecsOnPage}
                                       onChange={toggleSelectAll}
-                                      className="rounded border-gray-300 text-teal-700 focus:ring-teal-500 cursor-pointer w-4 h-4"
+                                      title={
+                                        selectedPaperIds.length === 0 && hasMixedSpecsOnPage
+                                          ? "Papers have different Total Questions or Max Marks. Check one paper first to select matching papers."
+                                          : selectedPaperIds.length > 0
+                                          ? "Select/Deselect all matching papers on this page"
+                                          : "Select All"
+                                      }
+                                      className={`rounded border-gray-300 text-teal-700 focus:ring-teal-500 w-4 h-4 ${
+                                        selectedPaperIds.length === 0 && hasMixedSpecsOnPage
+                                          ? 'opacity-40 cursor-not-allowed'
+                                          : 'cursor-pointer'
+                                      }`}
                                     />
                                   </th>
                                   {visibleColumns.paperCode && (
@@ -2839,6 +2941,8 @@ export default function PapersManagement({ isTab = false }) {
                                 {papers.map((paper, index) => {
                                   const isSelected = selectedPaperIds.includes(paper.paperId);
                                   const isEditing = inlineEditingId === paper.paperId;
+                                  const isCompatibleWithSelection = isPaperSelectable(paper);
+                                  const isCheckboxDisabled = !isSelected && !isCompatibleWithSelection;
 
                                   if (isEditing) {
                                     return (
@@ -3066,8 +3170,18 @@ export default function PapersManagement({ isTab = false }) {
                                         <input
                                           type="checkbox"
                                           checked={isSelected}
+                                          disabled={isCheckboxDisabled}
                                           onChange={() => toggleSelectPaper(paper.paperId)}
-                                          className="rounded border-gray-300 text-teal-700 focus:ring-teal-500 cursor-pointer w-4 h-4"
+                                          title={
+                                            isCheckboxDisabled
+                                              ? `Disabled: Must match Total Questions (${activeSelectionSpecs?.totalQuestions}) and Max Marks (${activeSelectionSpecs?.maxMarks})`
+                                              : ""
+                                          }
+                                          className={`rounded border-gray-300 w-4 h-4 ${
+                                            isCheckboxDisabled
+                                              ? 'opacity-40 cursor-not-allowed bg-gray-100 text-gray-300'
+                                              : 'text-teal-700 focus:ring-teal-500 cursor-pointer'
+                                          }`}
                                         />
                                       </td>
                                       {visibleColumns.paperCode && (
