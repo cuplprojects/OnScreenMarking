@@ -24,7 +24,7 @@ export const MarkingErrorView = ({ error, onBack }) => (
 export const ProctorWarningBanner = ({ proctorWarning }) => {
   if (!proctorWarning) return null;
   return (
-    <div className="bg-red-600 text-white text-xs font-bold py-2.5 flex items-center justify-between border-b border-red-700 animate-pulse select-none z-50 shrink-0 md:px-6 px-4">
+    <div className="bg-red-600 text-white text-xs font-bold py-2.5 flex items-center justify-between border-b border-red-700 animate-pulse select-none z-20 shrink-0 md:px-6 px-4">
       <div className="flex items-center gap-2">
         <AlertCircle size={16} />
         <span>

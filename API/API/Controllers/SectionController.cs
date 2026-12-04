@@ -16,6 +16,7 @@ namespace API.Controllers
     {
         private readonly ApplicationDbContext _context;
         private readonly IDailyAllocationService? _dailyAllocationService;
+        private readonly ISectionBatchGuardService _sectionBatchGuardService;
 
         private async Task<(int typeId, string typeName)> ResolveQuestionTypeAsync(int? dtoTypeId, string? dtoTypeName)
         {
@@ -52,9 +53,13 @@ namespace API.Controllers
             return (defaultQt.QuestionTypeId, defaultQt.QuestionTypeName);
         }
 
-        public SectionController(ApplicationDbContext context, IDailyAllocationService? dailyAllocationService = null)
+        public SectionController(
+            ApplicationDbContext context,
+            ISectionBatchGuardService sectionBatchGuardService,
+            IDailyAllocationService? dailyAllocationService = null)
         {
             _context = context;
+            _sectionBatchGuardService = sectionBatchGuardService;
             _dailyAllocationService = dailyAllocationService;
         }
 
@@ -1685,6 +1690,18 @@ namespace API.Controllers
                 if (!sourceSections.Any())
                     return BadRequest(new { success = false, message = "Source paper has no sections to import" });
 
+                var targetIds = request.TargetPaperIds.Where(id => id != request.SourcePaperId).Distinct().ToList();
+                var targetPpIds = await _context.ProjectPapers
+                    .Where(pp => targetIds.Contains(pp.PaperId))
+                    .Select(pp => pp.Id)
+                    .ToListAsync();
+
+                var (allowed, guardError) = await _sectionBatchGuardService.ValidateAndCleanupDraftMarkingsAsync(targetPpIds);
+                if (!allowed)
+                {
+                    return BadRequest(new { success = false, message = guardError });
+                }
+
                 int importedCount = 0;
 
                 foreach (var targetPaperId in request.TargetPaperIds)
@@ -1902,9 +1919,34 @@ namespace API.Controllers
                 if (!masters.Any())
                     return BadRequest(new { success = false, message = "No matching master sections found" });
 
+                int masterBatchId = masters.FirstOrDefault()?.BatchId ?? 1;
+                var distinctPaperIds = targetPaperIds.Distinct().ToList();
+
+                var candidatePpsQuery = _context.ProjectPapers
+                    .Where(pp => distinctPaperIds.Contains(pp.PaperId));
+                if (request.ProjectId.HasValue && request.ProjectId.Value > 0)
+                {
+                    candidatePpsQuery = candidatePpsQuery.Where(pp => pp.ProjectId == request.ProjectId.Value);
+                }
+
+                var candidatePps = await candidatePpsQuery.ToListAsync();
+                var guardedPpIds = candidatePps
+                    .Where(pp => pp.BatchId != masterBatchId || (request.OverwriteExisting && pp.IsSectionConfigured))
+                    .Select(pp => pp.Id)
+                    .ToList();
+
+                if (guardedPpIds.Any())
+                {
+                    var (allowed, guardError) = await _sectionBatchGuardService.ValidateAndCleanupDraftMarkingsAsync(guardedPpIds);
+                    if (!allowed)
+                    {
+                        return BadRequest(new { success = false, message = guardError });
+                    }
+                }
+
                 int importedCount = 0;
 
-                foreach (var paperId in targetPaperIds.Distinct())
+                foreach (var paperId in distinctPaperIds)
                 {
                     var paper = await _context.Papers.FindAsync(paperId);
                     if (paper == null) continue;
@@ -1985,8 +2027,6 @@ namespace API.Controllers
 
                         importedCount++;
                     }
-
-                    int masterBatchId = masters.FirstOrDefault()?.BatchId ?? 1;
 
                     // Update Paper BatchId
                     await _context.Papers
@@ -2127,6 +2167,36 @@ namespace API.Controllers
                 }
 
                 int targetBatchId = masterSections.FirstOrDefault()?.BatchId ?? (request.BatchIds?.FirstOrDefault() ?? 0);
+
+                var targetPpsQuery = _context.ProjectPapers.Where(pp => pp.PaperId == request.PaperId);
+                if (request.ProjectId.HasValue && request.ProjectId.Value > 0)
+                {
+                    targetPpsQuery = targetPpsQuery.Where(pp => pp.ProjectId == request.ProjectId.Value);
+                }
+
+                var targetPps = await targetPpsQuery.ToListAsync();
+                var changingPpIds = targetPps
+                    .Where(pp => targetBatchId > 0
+                        ? pp.BatchId != targetBatchId
+                        : (pp.IsSectionConfigured || pp.BatchId.HasValue))
+                    .Select(pp => pp.Id)
+                    .ToList();
+
+                if (changingPpIds.Any())
+                {
+                    var (allowed, guardError) = await _sectionBatchGuardService.ValidateAndCleanupDraftMarkingsAsync(changingPpIds);
+                    if (!allowed)
+                    {
+                        return BadRequest(new { success = false, message = guardError });
+                    }
+                }
+
+                var ppUpdateQuery = _context.ProjectPapers.Where(pp => pp.PaperId == request.PaperId);
+                if (request.ProjectId.HasValue && request.ProjectId.Value > 0)
+                {
+                    ppUpdateQuery = ppUpdateQuery.Where(pp => pp.ProjectId == request.ProjectId.Value);
+                }
+
                 if (targetBatchId > 0)
                 {
                     await _context.Papers
@@ -2135,8 +2205,7 @@ namespace API.Controllers
                             .SetProperty(p => p.BatchId, targetBatchId)
                             .SetProperty(p => p.UpdatedAt, DateTime.UtcNow));
 
-                    await _context.ProjectPapers
-                        .Where(pp => pp.PaperId == request.PaperId)
+                    await ppUpdateQuery
                         .ExecuteUpdateAsync(setter => setter
                             .SetProperty(p => p.BatchId, targetBatchId)
                             .SetProperty(p => p.IsSectionConfigured, true)
@@ -2150,8 +2219,7 @@ namespace API.Controllers
                             .SetProperty(p => p.BatchId, (int?)null)
                             .SetProperty(p => p.UpdatedAt, DateTime.UtcNow));
 
-                    await _context.ProjectPapers
-                        .Where(pp => pp.PaperId == request.PaperId)
+                    await ppUpdateQuery
                         .ExecuteUpdateAsync(setter => setter
                             .SetProperty(p => p.BatchId, (int?)null)
                             .SetProperty(p => p.IsSectionConfigured, false)
@@ -2169,6 +2237,7 @@ namespace API.Controllers
     public class SavePaperMasterSectionsRequest
     {
         public int PaperId { get; set; }
+        public int? ProjectId { get; set; }
         public List<int> MasterSectionIds { get; set; } = new List<int>();
         public List<int> BatchIds { get; set; } = new List<int>();
     }

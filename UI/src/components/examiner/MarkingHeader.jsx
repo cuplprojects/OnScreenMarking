@@ -19,7 +19,7 @@ export const MarkingHeader = ({
   onSubmitMarking,
   onNavigateBack
 }) => (
-  <header className="bg-white text-gray-900 shadow-md py-1 flex justify-between items-center z-50 border-b border-gray-200 md:px-6 px-4">
+  <header className="bg-white text-gray-900 shadow-md py-1 flex justify-between items-center z-30 border-b border-gray-200 md:px-6 px-4">
     <div className="flex items-center gap-6">
       <button
         onClick={onNavigateBack}

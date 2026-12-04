@@ -30,8 +30,12 @@ const userService = {
     return apiCall(url);
   },
 
-  getUserById: async (userId) => {
-    return apiCall(`/users/${userId}`);
+  getMe: async (options = {}) => {
+    return apiCall('/users/me', options);
+  },
+
+  getUserById: async (userId, options = {}) => {
+    return apiCall(`/users/${userId}`, options);
   },
 
   getUserCounts: async (universityId) => {

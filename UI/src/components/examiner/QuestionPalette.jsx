@@ -1,5 +1,5 @@
 import React from "react";
-import { ChevronUp, ChevronDown, FileText, AlertCircle, AlertTriangle } from "lucide-react";
+import { ChevronUp, ChevronDown, FileText, AlertCircle, AlertTriangle, SkipForward, RotateCcw } from "lucide-react";
 import message from "../../services/messageService";
 
 export const QuestionItem = ({
@@ -228,8 +228,18 @@ export const QuestionPalette = ({
   getConflictingGroupQuestion,
   onToggleSection,
   onSelectQuestion,
-  onGroupSwitch
-}) => (
+  onGroupSwitch,
+  onSkipAllRemaining,
+  onClearAllSkipped
+}) => {
+  const allQuestions = sections.flatMap((sec) => sec.questions || []);
+  const unmarkedCount = allQuestions.filter((q) => {
+    const m = questionMarks[q.questionId];
+    return !m || (!m.isAttempted && !(Number(m.marksAwarded) > 0) && !m.isSkipped);
+  }).length;
+  const skippedCount = allQuestions.filter((q) => questionMarks[q.questionId]?.isSkipped).length;
+
+  return (
   <div className="bg-white rounded-lg border border-gray-200 flex flex-col overflow-hidden shadow-md flex-1 min-h-0">
     <div className="bg-gray-900 text-white px-3 py-2 flex justify-between items-center shrink-0">
       <div className="flex items-center gap-1.5">
@@ -241,6 +251,33 @@ export const QuestionPalette = ({
         <span className="text-[10px] font-medium uppercase text-gray-300">Active</span>
       </div>
     </div>
+
+    {!isEffectiveReadOnly && ((unmarkedCount > 0 && onSkipAllRemaining) || (skippedCount > 0 && onClearAllSkipped)) && (
+      <div className="px-2 py-1.5 bg-orange-50/90 border-b border-orange-200 shrink-0 flex flex-col gap-1">
+        {unmarkedCount > 0 && onSkipAllRemaining && (
+          <button
+            type="button"
+            onClick={onSkipAllRemaining}
+            className="w-full flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-md bg-orange-600 hover:bg-orange-700 text-white text-[10px] font-bold uppercase tracking-wide shadow-xs transition-colors cursor-pointer"
+            title="Mark all unmarked/unattempted questions as skipped (leaves no canvas annotation)"
+          >
+            <SkipForward size={12} />
+            <span>Skip Remaining ({unmarkedCount})</span>
+          </button>
+        )}
+        {skippedCount > 0 && onClearAllSkipped && (
+          <button
+            type="button"
+            onClick={onClearAllSkipped}
+            className="w-full flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-md bg-white hover:bg-red-50 text-red-700 border border-red-300 text-[10px] font-bold uppercase tracking-wide shadow-xs transition-colors cursor-pointer"
+            title="Remove skipped status from all skipped questions"
+          >
+            <RotateCcw size={12} />
+            <span>Clear Skipped ({skippedCount})</span>
+          </button>
+        )}
+      </div>
+    )}
     
     <div className="flex-1 overflow-y-auto p-2 bg-gray-50 space-y-2">
       {sections.length === 0 && (
@@ -267,5 +304,6 @@ export const QuestionPalette = ({
       ))}
     </div>
   </div>
-);
+  );
+};
 export default QuestionPalette;

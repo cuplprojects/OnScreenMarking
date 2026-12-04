@@ -7,7 +7,7 @@ import message from '../services/messageService';
 // Set up PDF.js worker
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfjsWorker;
 
-const PDFAnnotator = forwardRef(({ onAnnotationsChange, currentQuestion, currentQuestionId, onNextQuestion, onSelectQuestion, maxMarks, sections = [], pdfUrl, scriptId, readOnly, showAnnotationTools = true, onToggleQp, isQpOpen, onTotalPagesChange, canAttemptQuestion, getQuestionBlockedReason, questionMarks = {} }, ref) => {
+const PDFAnnotator = forwardRef(({ onAnnotationsChange, currentQuestion, currentQuestionId, onNextQuestion, onSelectQuestion, maxMarks, sections = [], pdfUrl, scriptId, readOnly, showAnnotationTools = true, onToggleQp, isQpOpen, onTotalPagesChange, canAttemptQuestion, getQuestionBlockedReason, questionMarks = {}, onSetQuestionSkipped }, ref) => {
   const canvasRef = useRef(null);
   const canvasContainerRef = useRef(null);
   const panStateRef = useRef({ isPanning: false, startX: 0, startY: 0, scrollLeft: 0, scrollTop: 0 });
@@ -43,6 +43,12 @@ const PDFAnnotator = forwardRef(({ onAnnotationsChange, currentQuestion, current
   const pdfPagesRef = useRef([]);
   const renderingPagesRef = useRef(new Set());
 
+  // Blank-page and skipped-question helpers
+  const isPageMarkedBlank = (pageIndex, annos = annotations) =>
+    annos.some(anno => anno.type === 'blank_page' && (anno.page ?? 0) === pageIndex);
+
+  const isCurrentPageBlank = isPageMarkedBlank(currentPage);
+
   // Notify parent of total pages
   useEffect(() => {
     if (pdfPages.length > 0 && onTotalPagesChange) {
@@ -58,6 +64,13 @@ const PDFAnnotator = forwardRef(({ onAnnotationsChange, currentQuestion, current
       setSelectedAnno(null);
     }
   }, [tool]);
+
+  // Clear active drawing tools when viewing a page marked as blank
+  useEffect(() => {
+    if (isCurrentPageBlank && tool && tool !== 'move') {
+      setTool(null);
+    }
+  }, [isCurrentPageBlank, tool]);
 
   // Expose PDF generation and uploading to the parent component
   // Helper function to check if a position overlaps with existing annotations
@@ -232,6 +245,8 @@ const PDFAnnotator = forwardRef(({ onAnnotationsChange, currentQuestion, current
         (a.marks !== undefined || a.isSkipped)
       );
 
+      const isExistingSkipped = Boolean(qMasterId && questionMarks?.[qMasterId]?.isSkipped);
+
       if (existing) {
         // Navigate to the page of the existing annotation and open the mark modal in edit mode
         if (existing.page !== undefined && existing.page !== currentPage) {
@@ -242,6 +257,11 @@ const PDFAnnotator = forwardRef(({ onAnnotationsChange, currentQuestion, current
         setStepName(existing.stepName || activeSectionName);
         setIsSkipped(!!existing.isSkipped);
         setShowMarkPopup(true);
+        return;
+      }
+
+      if (isPageMarkedBlank(currentPage) && !isExistingSkipped) {
+        message.warning("This page is marked as Blank. Switch to another page or remove the Blank mark before marking.");
         return;
       }
 
@@ -271,7 +291,7 @@ const PDFAnnotator = forwardRef(({ onAnnotationsChange, currentQuestion, current
       setMarkInput('');
       setStepName(activeSectionName);
       const cannotAttempt = canAttemptQuestion && !canAttemptQuestion(qObj || qLabel);
-      setIsSkipped(cannotAttempt);
+      setIsSkipped(isExistingSkipped || cannotAttempt);
     },
     clearQuestionMarks: (target) => {
       const qObj = resolveQuestion(target);
@@ -319,15 +339,45 @@ const PDFAnnotator = forwardRef(({ onAnnotationsChange, currentQuestion, current
     }, 150);
   };
 
+  const removeQuestionMarkAnnotations = (annos, qMasterId, qId) =>
+    annos.filter(a => {
+      const matches = (qMasterId && a.questionMasterId === qMasterId) ||
+                      (qId !== undefined && qId !== null && String(a.questionId).toLowerCase() === String(qId).toLowerCase());
+      return !(matches && (a.marks !== undefined || a.isSkipped));
+    });
+
   // Ensure non-mark annotations (pen/text) never carry questionId badges,
-  // and ensure only ONE allocated marks annotation exists per question.
+  // skipped questions never leave canvas annotations, blank pages contain no other annotations,
+  // and only ONE allocated marks annotation exists per question.
   const cleanAndDeduplicateAnnotations = (annos) => {
     if (!Array.isArray(annos)) return [];
+    const blankPages = new Set(annos.filter(a => a.type === 'blank_page').map(a => a.page ?? 0));
+    const seenBlankPages = new Set();
     const seenQuestionIds = new Set();
     const result = [];
     // Process backwards to keep only the latest mark annotation for each questionId
     for (let i = annos.length - 1; i >= 0; i--) {
       const item = { ...annos[i] };
+      const pageIdx = item.page ?? 0;
+
+      if (item.type === 'blank_page') {
+        if (!seenBlankPages.has(pageIdx)) {
+          seenBlankPages.add(pageIdx);
+          result.push(item);
+        }
+        continue;
+      }
+
+      // Pages marked as blank cannot contain any other annotations
+      if (blankPages.has(pageIdx)) {
+        continue;
+      }
+
+      // Skipped questions must not have canvas annotations
+      if (item.isSkipped) {
+        continue;
+      }
+
       if (item.type === 'pen' || item.type === 'text') {
         delete item.questionId;
         delete item.stepName;
@@ -776,6 +826,7 @@ const PDFAnnotator = forwardRef(({ onAnnotationsChange, currentQuestion, current
   };
 
   const drawAnnotation = (ctx, anno, drawZoom = zoom) => {
+    if (!anno || anno.isSkipped) return;
     ctx.strokeStyle = anno.color;
     ctx.fillStyle = anno.color;
     ctx.lineWidth = anno.lineWidth * drawZoom;
@@ -1009,6 +1060,13 @@ const PDFAnnotator = forwardRef(({ onAnnotationsChange, currentQuestion, current
       return;
     }
 
+    if (isCurrentPageBlank && tool !== 'move') {
+      if (tool === 'tick' || tool === 'cross' || tool === 'text' || tool === 'pen') {
+        message.warning("This page is marked as Blank. Remove the Blank Page mark before adding annotations.");
+      }
+      return;
+    }
+
     if (tool === 'text') {
       setTextPosition({ x, y });
       setShowTextInput(true);
@@ -1125,6 +1183,10 @@ const PDFAnnotator = forwardRef(({ onAnnotationsChange, currentQuestion, current
     e.preventDefault();
     e.stopPropagation();
     if (!canvasRef.current || readOnly) return;
+    if (isCurrentPageBlank) {
+      message.warning("This page is marked as Blank. Remove the Blank Page mark before adding annotations or marks.");
+      return;
+    }
     
     // Find active question (currentQuestion, currentQuestionId or first question in any section)
     let activeQ = currentQuestion || resolveQuestion(currentQuestionId) || sections.flatMap(s => s.questions || [])[0] || null;
@@ -1302,12 +1364,38 @@ const PDFAnnotator = forwardRef(({ onAnnotationsChange, currentQuestion, current
     return options;
   };
 
+  const handleConfirmSkip = () => {
+    if (!pendingAnno) return;
+    const target = pendingAnno.questionMasterId || pendingAnno.questionId;
+    const qObj = resolveQuestion(target);
+    const updated = removeQuestionMarkAnnotations(annotations, pendingAnno.questionMasterId, pendingAnno.questionId);
+    setAnnotations(updated);
+    saveAnnotationsToStorage(updated);
+    onAnnotationsChange?.(updated);
+    onSetQuestionSkipped?.(qObj || target, true);
+
+    const skippedRef = { ...pendingAnno, marks: 0, isSkipped: true };
+    setPendingAnno(null);
+    setShowMarkPopup(false);
+    setMarkInput('');
+    setIsSkipped(false);
+    onNextQuestion?.(skippedRef);
+  };
+
   const submitMark = () => {
     if (pendingAnno) {
+      if (isSkipped) {
+        handleConfirmSkip();
+        return;
+      }
+      if (isPageMarkedBlank(pendingAnno.page ?? currentPage)) {
+        message.warning("This page is marked as Blank. Switch to another page or remove the Blank mark before awarding marks.");
+        return;
+      }
       const finalMark = parseFloat(markInput) || 0;
       const target = pendingAnno.questionMasterId || pendingAnno.questionId;
       const qObj = resolveQuestion(target);
-      if (finalMark > 0 && !isSkipped && canAttemptQuestion && !canAttemptQuestion(qObj || pendingAnno.questionId)) {
+      if (finalMark > 0 && canAttemptQuestion && !canAttemptQuestion(qObj || pendingAnno.questionId)) {
         const reason = getQuestionBlockedReason ? getQuestionBlockedReason(qObj || pendingAnno.questionId) : "Cannot attempt this question.";
         message.warning(reason);
         return;
@@ -1316,9 +1404,9 @@ const PDFAnnotator = forwardRef(({ onAnnotationsChange, currentQuestion, current
         ...pendingAnno, 
         marks: finalMark,
         stepName: stepName,
-        isSkipped: isSkipped,
-        type: isSkipped ? 'cross' : (finalMark > 0 ? 'tick' : 'cross'),
-        color: isSkipped ? '#FF6B6B' : (finalMark > 0 ? '#00AA00' : '#FF0000')
+        isSkipped: false,
+        type: finalMark > 0 ? 'tick' : 'cross',
+        color: finalMark > 0 ? '#00AA00' : '#FF0000'
       };
       commitQuestionAnnotation(finalAnno);
     }
@@ -1328,14 +1416,11 @@ const PDFAnnotator = forwardRef(({ onAnnotationsChange, currentQuestion, current
     if (pendingAnno) {
       const qMasterId = pendingAnno.questionMasterId;
       const qId = pendingAnno.questionId;
-      const updated = annotations.filter(a => {
-        const matches = (qMasterId && a.questionMasterId === qMasterId) ||
-                        (qId && String(a.questionId).toLowerCase() === String(qId).toLowerCase());
-        return !(matches && (a.marks !== undefined || a.isSkipped));
-      });
+      const updated = removeQuestionMarkAnnotations(annotations, qMasterId, qId);
       setAnnotations(updated);
       saveAnnotationsToStorage(updated);
       onAnnotationsChange?.(updated);
+      onSetQuestionSkipped?.(qMasterId || qId, false);
       setShowMarkPopup(false);
       setPendingAnno(null);
       setMarkInput('');
@@ -1352,16 +1437,19 @@ const PDFAnnotator = forwardRef(({ onAnnotationsChange, currentQuestion, current
     const target = pendingAnno.questionMasterId || pendingAnno.questionId || currentQuestion?.questionId || currentQuestionId;
     const currentQ = resolveQuestion(target) || currentQuestion;
 
+    let latestAnnos = annotations;
     if (isSkipped) {
-      finalAnnoToCommit = {
-        ...pendingAnno,
-        marks: 0,
-        stepName: stepName,
-        isSkipped: true,
-        type: 'cross',
-        color: '#FF6B6B'
-      };
+      // Skipped questions must NOT leave any annotation on the PDF canvas
+      latestAnnos = removeQuestionMarkAnnotations(annotations, pendingAnno.questionMasterId, pendingAnno.questionId);
+      setAnnotations(latestAnnos);
+      saveAnnotationsToStorage(latestAnnos);
+      onAnnotationsChange?.(latestAnnos);
+      onSetQuestionSkipped?.(currentQ || target, true);
     } else if (markInput !== '' && !isNaN(parseFloat(markInput))) {
+      if (isPageMarkedBlank(pendingAnno.page ?? currentPage)) {
+        message.warning("This page is marked as Blank. Switch to another page or remove the Blank mark before awarding marks.");
+        return;
+      }
       const finalMark = parseFloat(markInput);
       if (finalMark > 0 && canAttemptQuestion && !canAttemptQuestion(currentQ || pendingAnno.questionId)) {
         const reason = getQuestionBlockedReason ? getQuestionBlockedReason(currentQ || pendingAnno.questionId) : "Cannot attempt this question.";
@@ -1379,7 +1467,6 @@ const PDFAnnotator = forwardRef(({ onAnnotationsChange, currentQuestion, current
     }
 
     // 2. If we have a mark to commit, save it into annotations & storage
-    let latestAnnos = annotations;
     if (finalAnnoToCommit) {
       const existingIdx = annotations.findIndex(a => 
         a.id === finalAnnoToCommit.id || 
@@ -1401,14 +1488,21 @@ const PDFAnnotator = forwardRef(({ onAnnotationsChange, currentQuestion, current
       onAnnotationsChange?.(latestAnnos);
     }
 
-    // 3. Build projected marks map so conflict checks see this newly awarded mark immediately
+    // 3. Build projected marks map so conflict checks see this newly awarded/skipped state immediately
     const projectedMarks = { ...questionMarks };
-    if (currentQ && finalAnnoToCommit) {
+    if (currentQ && isSkipped) {
+      projectedMarks[currentQ.questionId] = {
+        ...(projectedMarks[currentQ.questionId] || {}),
+        marksAwarded: 0,
+        isAttempted: false,
+        isSkipped: true
+      };
+    } else if (currentQ && finalAnnoToCommit) {
       projectedMarks[currentQ.questionId] = {
         ...(projectedMarks[currentQ.questionId] || {}),
         marksAwarded: finalAnnoToCommit.marks,
-        isAttempted: !finalAnnoToCommit.isSkipped && finalAnnoToCommit.marks !== undefined && finalAnnoToCommit.marks !== null,
-        isSkipped: Boolean(finalAnnoToCommit.isSkipped)
+        isAttempted: finalAnnoToCommit.marks !== undefined && finalAnnoToCommit.marks !== null,
+        isSkipped: false
       };
     }
 
@@ -1489,7 +1583,7 @@ const PDFAnnotator = forwardRef(({ onAnnotationsChange, currentQuestion, current
         setPendingAnno(newAnno);
         setMarkInput('');
         setStepName(nextSecName);
-        setIsSkipped(false);
+        setIsSkipped(Boolean(nextQMasterId && projectedMarks[nextQMasterId]?.isSkipped));
         setShowMarkPopup(true);
       }
     } else {
@@ -1510,7 +1604,7 @@ const PDFAnnotator = forwardRef(({ onAnnotationsChange, currentQuestion, current
   };
 
   const addTextAnnotation = () => {
-    if (!textInput.trim()) return;
+    if (!textInput.trim() || isCurrentPageBlank) return;
     
     const newAnno = {
       type: 'text',
@@ -1546,7 +1640,7 @@ const PDFAnnotator = forwardRef(({ onAnnotationsChange, currentQuestion, current
     }
   };
 
-  const isToolDisabled = readOnly;
+  const isToolDisabled = readOnly || isCurrentPageBlank;
 
   return (
     <div className="h-full flex flex-col overflow-hidden relative">
@@ -1631,8 +1725,8 @@ const PDFAnnotator = forwardRef(({ onAnnotationsChange, currentQuestion, current
       {/* Main Workspace Area: Left Tools Panel + Canvas */}
       <div className="flex-1 flex overflow-hidden relative">
 
-        {/* PAINT OPTIONS PANEL — slides in when pen tool is active */}
-        {tool === 'pen' && !readOnly && (
+        {/* PEN OPTIONS PANEL — slides in when pen tool is active */}
+        {tool === 'pen' && !readOnly && !isCurrentPageBlank && (
           <div className="absolute left-0 top-0 h-full z-20 flex items-start pt-2 pointer-events-none">
             <div
               className="pointer-events-auto ml-[60px] bg-white border border-purple-200 rounded-xl shadow-xl p-3 flex flex-col gap-3 animate-in slide-in-from-left duration-200"
@@ -1641,11 +1735,11 @@ const PDFAnnotator = forwardRef(({ onAnnotationsChange, currentQuestion, current
               {/* Header */}
               <div className="flex items-center gap-1.5 border-b border-purple-100 pb-2">
                 <Pencil size={12} className="text-purple-600" />
-                <span className="text-[10px] font-bold text-purple-700 uppercase tracking-wider">Paint</span>
+                <span className="text-[10px] font-bold text-purple-700 uppercase tracking-wider">Pen</span>
                 <button
                   onClick={() => setTool(null)}
                   className="ml-auto text-gray-400 hover:text-gray-600 transition-colors"
-                  title="Close paint mode"
+                  title="Close pen mode"
                 >
                   <X size={12} />
                 </button>
@@ -1790,17 +1884,17 @@ const PDFAnnotator = forwardRef(({ onAnnotationsChange, currentQuestion, current
                 <span className="text-[9px] font-bold mt-0.5">Text</span>
               </button>
 
-              {/* Tool: Paint / Pen */}
+              {/* Tool: Pen */}
               <button
                 onClick={() => setTool(prev => prev === 'pen' ? null : 'pen')}
                 disabled={isToolDisabled}
                 className={`w-10 h-10 flex flex-col items-center justify-center rounded-lg transition-all disabled:opacity-40 disabled:cursor-not-allowed ${
                   tool === 'pen' ? 'bg-purple-700 text-white shadow-sm ring-2 ring-purple-400' : 'bg-purple-50 text-purple-700 hover:bg-purple-100 border border-purple-200'
                 }`}
-                title="Paint / Freehand Draw"
+                title="Pen / Freehand Draw"
               >
                 <Pencil size={16} />
-                <span className="text-[9px] font-bold mt-0.5">Paint</span>
+                <span className="text-[9px] font-bold mt-0.5">Pen</span>
               </button>
 
               <div className="w-8 h-px bg-gray-200 my-1" />
@@ -1819,18 +1913,35 @@ const PDFAnnotator = forwardRef(({ onAnnotationsChange, currentQuestion, current
               {/* Blank Page Toggle */}
               <button
                 onClick={() => {
-                  const hasBlank = annotations.some(anno => anno.type === 'blank_page' && anno.page === currentPage);
+                  const hasBlank = isPageMarkedBlank(currentPage);
                   let updated;
                   if (hasBlank) {
-                    updated = annotations.filter(anno => !(anno.type === 'blank_page' && anno.page === currentPage));
+                    updated = annotations.filter(anno => !(anno.type === 'blank_page' && (anno.page ?? 0) === currentPage));
                   } else {
-                    updated = [...annotations, {
-                      type: 'blank_page',
-                      page: currentPage,
-                      color: '#FF0000',
-                      lineWidth: 3,
-                      id: Date.now()
-                    }];
+                    // Remove ALL other annotations on this page when marking as Blank Page
+                    updated = [
+                      ...annotations.filter(anno => (anno.page ?? 0) !== currentPage),
+                      {
+                        type: 'blank_page',
+                        page: currentPage,
+                        color: '#FF0000',
+                        lineWidth: 3,
+                        id: Date.now()
+                      }
+                    ];
+                    setSelectedAnno(null);
+                    setCurrentPath([]);
+                    setIsDrawing(false);
+                    setShowTextInput(false);
+                    if (showMarkPopup && (pendingAnno?.page ?? currentPage) === currentPage) {
+                      setShowMarkPopup(false);
+                      setPendingAnno(null);
+                      setMarkInput('');
+                      setIsSkipped(false);
+                    }
+                    if (tool && tool !== 'move') {
+                      setTool(null);
+                    }
                   }
                   setAnnotations(updated);
                   saveAnnotationsToStorage(updated);
@@ -1838,11 +1949,11 @@ const PDFAnnotator = forwardRef(({ onAnnotationsChange, currentQuestion, current
                 }}
                 disabled={readOnly}
                 className={`w-10 h-10 flex flex-col items-center justify-center rounded-lg transition-all disabled:opacity-40 disabled:cursor-not-allowed ${
-                  annotations.some(anno => anno.type === 'blank_page' && anno.page === currentPage)
+                  isCurrentPageBlank
                     ? 'bg-red-600 text-white shadow-sm ring-2 ring-red-400 animate-pulse'
                     : 'bg-red-50 hover:bg-red-100 text-red-600 border border-red-200'
                 }`}
-                title="Mark page as blank"
+                title={isCurrentPageBlank ? "Unmark blank page" : "Mark page as blank (clears annotations on this page)"}
               >
                 <FileText size={16} />
                 <span className="text-[8px] font-bold leading-tight">Blank</span>
@@ -1986,6 +2097,10 @@ const PDFAnnotator = forwardRef(({ onAnnotationsChange, currentQuestion, current
                             message.warning(blockedReason);
                             return;
                           }
+                          if (isPageMarkedBlank(pendingAnno?.page ?? currentPage)) {
+                            message.warning("This page is marked as Blank. Switch to another page or remove the Blank mark before awarding marks.");
+                            return;
+                          }
                           setMarkInput(m.toString());
                           const finalAnno = { 
                             ...pendingAnno, 
@@ -2015,7 +2130,7 @@ const PDFAnnotator = forwardRef(({ onAnnotationsChange, currentQuestion, current
             
             <div className="p-3 flex gap-2 border-t border-gray-200 items-center justify-end">
               {/* If existing annotation has marks or is skipped, show Clear Mark button */}
-              {pendingAnno && (pendingAnno.marks !== undefined || pendingAnno.isSkipped) && (
+              {pendingAnno && (pendingAnno.marks !== undefined || pendingAnno.isSkipped || Boolean(pendingAnno.questionMasterId && questionMarks?.[pendingAnno.questionMasterId]?.isSkipped)) && (
                 <button
                   type="button"
                   onClick={handleClearMark}
@@ -2027,17 +2142,7 @@ const PDFAnnotator = forwardRef(({ onAnnotationsChange, currentQuestion, current
               )}
               {isSkipped ? (
                 <button 
-                  onClick={() => {
-                    const finalAnno = { 
-                      ...pendingAnno, 
-                      marks: 0,
-                      stepName: stepName,
-                      isSkipped: true,
-                      type: 'cross',
-                      color: '#FF6B6B'
-                    };
-                    commitQuestionAnnotation(finalAnno);
-                  }}
+                  onClick={handleConfirmSkip}
                   className="flex-1 text-sm bg-orange-600 hover:bg-orange-700 text-white px-3 py-2 rounded-lg font-semibold transition-colors cursor-pointer"
                 >
                   Confirm Skip

@@ -132,6 +132,8 @@ namespace API.Models.DTOs
         public int SectionsCount { get; set; }
         public bool IsSectionsConfigured { get; set; }
         public bool IsSectionConfigured { get; set; }
+        public bool ClearSections { get; set; }
+        public int EvaluatedCopiesCount { get; set; }
         public int ExaminersCount { get; set; }
         public List<string>? ExaminerNames { get; set; }
     }
