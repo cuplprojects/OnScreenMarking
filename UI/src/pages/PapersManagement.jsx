@@ -435,16 +435,22 @@ export default function PapersManagement({ isTab = false }) {
   const batchDropdownRef = React.useRef(null);
 
   useEffect(() => {
-    const handleOutsideClick = (event) => {
+    const handleOutsideMouseDown = (event) => {
       if (editExaminerDropdownRef.current && !editExaminerDropdownRef.current.contains(event.target)) {
         setIsEditExaminerDropdownOpen(false);
       }
+    };
+    const handleOutsideClick = (event) => {
       if (batchDropdownRef.current && !batchDropdownRef.current.contains(event.target)) {
         setIsBatchDropdownOpen(false);
       }
     };
-    document.addEventListener("mousedown", handleOutsideClick);
-    return () => document.removeEventListener("mousedown", handleOutsideClick);
+    document.addEventListener("mousedown", handleOutsideMouseDown);
+    document.addEventListener("click", handleOutsideClick);
+    return () => {
+      document.removeEventListener("mousedown", handleOutsideMouseDown);
+      document.removeEventListener("click", handleOutsideClick);
+    };
   }, []);
 
   useEffect(() => {
@@ -744,6 +750,20 @@ export default function PapersManagement({ isTab = false }) {
 
     try {
       const newCatchNo = (formData.catchNo || "").trim();
+      const originalBatchId = editingPaper?.batchId ? parseInt(editingPaper.batchId, 10) : null;
+      const newBatchId = formData.batchId ? parseInt(formData.batchId, 10) : null;
+      const wasConfigured = Boolean(
+        editingPaper?.isSectionsConfigured ?? editingPaper?.isSectionConfigured ?? originalBatchId
+      );
+      const isClearedSections = Boolean(
+        editingId && wasConfigured && !newBatchId && (!selectedMasterSectionIds || selectedMasterSectionIds.length === 0)
+      );
+      const hasSectionBatchChanged =
+        !editingId ||
+        isClearedSections ||
+        (newBatchId !== null && newBatchId !== originalBatchId) ||
+        (!wasConfigured && selectedMasterSectionIds && selectedMasterSectionIds.length > 0);
+
       const payload = {
         paperId: editingId ? parseInt(editingId, 10) : undefined,
         paperCode: formData.paperCode?.trim(),
@@ -754,7 +774,8 @@ export default function PapersManagement({ isTab = false }) {
         questionPaperPdfUrl: formData.questionPaperPdfUrl || "",
         subjectIds: selectedSubjects.map(id => parseInt(id, 10)),
         masterSectionIds: selectedMasterSectionIds || [],
-        batchId: formData.batchId ? parseInt(formData.batchId, 10) : undefined,
+        batchId: newBatchId ?? undefined,
+        clearSections: isClearedSections,
         projectId: parseInt(targetProjectId, 10),
         universityId: activeUniversityId ? parseInt(activeUniversityId, 10) : undefined,
         paperNumber: paperNum,
@@ -831,18 +852,18 @@ export default function PapersManagement({ isTab = false }) {
         }
       }
 
-      if (savedPaperId && selectedMasterSectionIds && selectedMasterSectionIds.length > 0) {
-        try {
-          await sectionService.savePaperMasterSections(savedPaperId, selectedMasterSectionIds);
-          await sectionService.importMasterSections({
-            projectId: parseInt(targetProjectId, 10),
-            targetPaperIds: [parseInt(savedPaperId, 10)],
-            masterSectionIds: selectedMasterSectionIds,
-            overwriteExisting: true
-          });
-        } catch (secErr) {
-          console.error("Failed to map/import master sections to paper:", secErr);
-        }
+      if (savedPaperId && hasSectionBatchChanged && selectedMasterSectionIds && selectedMasterSectionIds.length > 0) {
+        await sectionService.savePaperMasterSections(
+          savedPaperId,
+          selectedMasterSectionIds,
+          parseInt(targetProjectId, 10)
+        );
+        await sectionService.importMasterSections({
+          projectId: parseInt(targetProjectId, 10),
+          targetPaperIds: [parseInt(savedPaperId, 10)],
+          masterSectionIds: selectedMasterSectionIds,
+          overwriteExisting: true
+        });
       }
 
       handleCancel();
@@ -851,8 +872,26 @@ export default function PapersManagement({ isTab = false }) {
       message.success(editingId ? "Paper configuration updated successfully" : "Paper created successfully");
     } catch (err) {
       console.error("Error saving paper:", err);
+      // Revert unsaved batch/section selection back to original configured batch if update failed
+      if (editingId && editingPaper) {
+        const origBatch = editingPaper.batchId ? Number(editingPaper.batchId) : null;
+        const origSecIds = origBatch
+          ? safeSectionMasters.filter(m => m.batchId === origBatch).map(m => m.id)
+          : [];
+        setFormData(prev => ({
+          ...prev,
+          batchId: origBatch,
+          totalQuestions: String(editingPaper.totalQuestions ?? prev.totalQuestions ?? ''),
+          maxMarks: String(editingPaper.maxMarks ?? prev.maxMarks ?? '')
+        }));
+        setSelectedMasterSectionIds(origSecIds);
+        setPreviewBatchId(null);
+        setIsBatchDropdownOpen(false);
+      }
       const errMsg = err.response?.data?.message || err.message || "Error saving paper";
-      message.error(errMsg);
+      if (!err?.message) {
+        message.error(errMsg);
+      }
     }
   };
 
@@ -1116,6 +1155,7 @@ export default function PapersManagement({ isTab = false }) {
       setEditingPaper({
         ...fullPaper,
         ...paper,
+        evaluatedCopiesCount: fullPaper.evaluatedCopiesCount ?? paper.evaluatedCopiesCount ?? 0,
         isSectionsConfigured: isConfigured
       });
       loadExaminersForEdit(paper, fullPaper);
@@ -1207,6 +1247,7 @@ export default function PapersManagement({ isTab = false }) {
       // Auto-select the configured batch (preview hidden until Eye icon is clicked)
       if (resolvedBatchId) {
         setFormData(prev => ({ ...prev, batchId: resolvedBatchId }));
+        setEditingPaper(prev => (prev ? { ...prev, batchId: resolvedBatchId } : prev));
       }
       setPreviewBatchId(null);
       setIsBatchDropdownOpen(false);
@@ -2362,10 +2403,10 @@ export default function PapersManagement({ isTab = false }) {
     return options;
   }, [allottedExaminersList, papers]);
 
-  const SortHeader = ({ label, field, isCenter = false, hasFilter = false, customFilter, filterOptions }) => {
+  const SortHeader = ({ label, field, isCenter = false, hasFilter = false, customFilter, filterOptions, className = '' }) => {
     const isSorted = sortField === field;
     return (
-      <th onClick={() => handleSort(field)} className={`px-4 py-3 cursor-pointer hover:bg-gray-100 transition-colors select-none ${isCenter ? 'text-center' : ''}`}>
+      <th onClick={() => handleSort(field)} className={`px-4 py-3 cursor-pointer hover:bg-gray-100 transition-colors select-none ${isCenter ? 'text-center' : ''} ${className}`}>
         <div className={`flex items-center gap-1 ${isCenter ? 'justify-center' : ''}`}>
           <span>{label}</span>
           <span className="text-[9px] text-gray-400">{isSorted ? (sortOrder === 'asc' ? ' ▲' : ' ▼') : ' ⇅'}</span>
@@ -2687,6 +2728,7 @@ export default function PapersManagement({ isTab = false }) {
                                       label="Paper Code"
                                       field="paperCode"
                                       hasFilter={true}
+                                      className="sticky left-0 z-20 bg-gray-50 border-r border-gray-200/80 shadow-[2px_0_6px_-2px_rgba(0,0,0,0.06)]"
                                       customFilter={
                                         <div className="flex items-center gap-0.5" onClick={(e) => e.stopPropagation()}>
                                           <ColumnFilter columnKey="paperCode" currentFilter={filters.paperCode} setFilter={setFilter} placeholder="Filter code..." title="Filter by paper code" />
@@ -2750,7 +2792,7 @@ export default function PapersManagement({ isTab = false }) {
 
                                         {/* Paper Code */}
                                         {visibleColumns.paperCode && (
-                                          <td className="px-3 py-2">
+                                          <td className="px-3 py-2 sticky left-0 z-10 bg-amber-50 border-r border-amber-200/80 shadow-[2px_0_6px_-2px_rgba(0,0,0,0.06)]">
                                             <div className="flex flex-col items-start gap-1">
                                               <input
                                                 type="text"
@@ -2961,7 +3003,7 @@ export default function PapersManagement({ isTab = false }) {
                                   const isTopRow = index === 0;
 
                                   return (
-                                    <tr key={paper.paperId} className={`hover:bg-gray-50/50 transition-colors ${isSelected ? 'bg-teal-50/30' : ''}`}>
+                                    <tr key={paper.paperId} className={`group hover:bg-gray-50/50 transition-colors ${isSelected ? 'bg-teal-50/30' : ''}`}>
                                       <td className="px-3 py-2.5 text-center">
                                         <input
                                           type="checkbox"
@@ -2971,7 +3013,7 @@ export default function PapersManagement({ isTab = false }) {
                                         />
                                       </td>
                                       {visibleColumns.paperCode && (
-                                        <td className="px-4 py-2.5">
+                                        <td className={`px-4 py-2.5 sticky left-0 z-10 hover:z-30 border-r border-gray-200/80 shadow-[2px_0_6px_-2px_rgba(0,0,0,0.06)] transition-colors ${isSelected ? 'bg-teal-50' : 'bg-white group-hover:bg-gray-50'}`}>
                                           {(() => {
                                             const hasSections = Boolean(paper.isSectionsConfigured ?? paper.isSectionConfigured ?? (paper.batchId && paper.batchId > 0));
                                             const hasQp = Boolean(paper.questionPaperPdfUrl);
@@ -5839,24 +5881,35 @@ export default function PapersManagement({ isTab = false }) {
                             </div>
 
                             {/* Row 4: Section Configuration (Batch Selection & Manual Config) */}
-                            <div className="border border-teal-100 bg-teal-50/20 rounded-2xl p-4 space-y-3">
+                            {(() => {
+                              const evaluatedCount = Number(editingPaper?.evaluatedCopiesCount ?? 0);
+                              const isSectionBatchLocked = Boolean(editingId && evaluatedCount > 0);
+                              return (
+                            <div className={`border rounded-2xl p-4 space-y-3 ${isSectionBatchLocked ? 'border-amber-200 bg-amber-50/30' : 'border-teal-100 bg-teal-50/20'}`}>
                               <div className="flex items-center justify-between flex-wrap gap-2">
                                 <div>
                                   <div className="flex items-center gap-2 flex-wrap">
                                     <span className="text-xs font-extrabold text-teal-950 uppercase tracking-wider block">
                                       Section Configuration
                                     </span>
+                                    {isSectionBatchLocked && (
+                                      <span className="text-[10px] font-bold text-amber-800 bg-amber-100 border border-amber-300 px-2 py-0.5 rounded-full">
+                                        {evaluatedCount} copie(s) evaluated (Batch Locked)
+                                      </span>
+                                    )}
                                   </div>
                                   <span className="text-[11px] text-teal-700 font-medium mt-0.5 block">
                                     {isReadOnlyPreview
                                       ? "Configured section blueprint and questions structure for this paper"
+                                      : isSectionBatchLocked
+                                      ? `${evaluatedCount} copie(s) are already evaluated. Section batch cannot be modified.`
                                       : (editingId
                                         ? "Select a section batch for this paper, or configure manually"
                                         : "Select a batch to import its section template & configuration")}
                                   </span>
                                 </div>
                                 <div className="flex items-center gap-2 shrink-0">
-                                  {!isReadOnlyPreview && editingId && (
+                                  {!isReadOnlyPreview && editingId && !isSectionBatchLocked && (
                                     <button
                                       type="button"
                                       onClick={() => {
@@ -5877,7 +5930,7 @@ export default function PapersManagement({ isTab = false }) {
                                       <Layers size={13} /> Manual Config
                                     </button>
                                   )}
-                                  {!isReadOnlyPreview && (selectedMasterSectionIds.length > 0 || formData.batchId) && (
+                                  {!isReadOnlyPreview && !isSectionBatchLocked && (selectedMasterSectionIds.length > 0 || formData.batchId) && (
                                     <button
                                       type="button"
                                       onClick={() => {
@@ -5912,9 +5965,16 @@ export default function PapersManagement({ isTab = false }) {
                                     {/* Batch Selection Dropdown */}
                                     <div className="relative" ref={batchDropdownRef}>
                                       <div
-                                        onClick={() => { if (!isReadOnlyPreview && availableBatches.length > 0) setIsBatchDropdownOpen(prev => !prev); }}
-                                        className={`w-full text-xs px-3 py-2 rounded-xl transition-all outline-none font-medium flex items-center justify-between gap-2 shadow-2xs select-none border ${isReadOnlyPreview
-                                          ? 'bg-gray-50 text-gray-700 border-gray-200 cursor-default'
+                                        onClick={() => {
+                                          if (isReadOnlyPreview) return;
+                                          if (isSectionBatchLocked) {
+                                            message.error(`${evaluatedCount} copie(s) are already evaluated. Cannot update section batch.`);
+                                            return;
+                                          }
+                                          if (availableBatches.length > 0) setIsBatchDropdownOpen(prev => !prev);
+                                        }}
+                                        className={`w-full text-xs px-3 py-2 rounded-xl transition-all outline-none font-medium flex items-center justify-between gap-2 shadow-2xs select-none border ${isReadOnlyPreview || isSectionBatchLocked
+                                          ? 'bg-gray-50 text-gray-700 border-gray-200 cursor-not-allowed'
                                           : 'bg-white border-teal-200 text-gray-900 hover:border-teal-300 focus-within:ring-2 focus-within:ring-teal-500 cursor-pointer'
                                           }`}
                                       >
@@ -5960,14 +6020,14 @@ export default function PapersManagement({ isTab = false }) {
                                           <span className="text-gray-400 font-normal py-0.5">Select a section batch...</span>
                                         )}
 
-                                        {!isReadOnlyPreview && (
+                                        {!isReadOnlyPreview && !isSectionBatchLocked && (
                                           <ChevronDown size={15} className={`text-gray-400 transition-transform shrink-0 ml-1 ${isBatchDropdownOpen ? "rotate-180" : ""}`} />
                                         )}
                                       </div>
 
-                                      {/* Dropdown Menu (In-Flow, No Scrollbar) */}
-                                      {isBatchDropdownOpen && !isReadOnlyPreview && (
-                                        <div className="mt-2 bg-white border border-teal-200/80 rounded-xl shadow-xs p-2 space-y-1.5 animate-in fade-in duration-150">
+                                      {/* Dropdown Menu (Floating Overlay so Drawer Height Never Shifts) */}
+                                      {isBatchDropdownOpen && !isReadOnlyPreview && !isSectionBatchLocked && (
+                                        <div className="absolute left-0 right-0 bottom-full mb-1.5 bg-white border border-teal-200/80 rounded-xl shadow-xl z-50 p-2 space-y-1.5 max-h-52 overflow-y-auto custom-scrollbar animate-in fade-in duration-150">
                                           <div className="px-2 py-1 flex items-center justify-between text-[11px] font-bold text-gray-500 border-b border-gray-100">
                                             <span className="uppercase tracking-wider">Available Batches ({availableBatches.length})</span>
                                           </div>
@@ -5984,6 +6044,10 @@ export default function PapersManagement({ isTab = false }) {
                                               const isSelected = activeSelectedBatchId === bId;
 
                                               const handleSelectThisBatch = () => {
+                                                if (isSectionBatchLocked && bId !== Number(editingPaper?.batchId)) {
+                                                  message.error(`${evaluatedCount} copie(s) are already evaluated. Cannot update section batch.`);
+                                                  return;
+                                                }
                                                 const bSecIds = bSections.map(s => s.id);
                                                 setSelectedMasterSectionIds(bSecIds);
                                                 setFormData(prev => ({
@@ -5992,6 +6056,7 @@ export default function PapersManagement({ isTab = false }) {
                                                   maxMarks: String(bTotalM),
                                                   batchId: bId
                                                 }));
+                                                setIsBatchDropdownOpen(false);
                                               };
 
                                               return (
@@ -6177,6 +6242,8 @@ export default function PapersManagement({ isTab = false }) {
                                 );
                               })()}
                             </div>
+                              );
+                            })()}
                           </div>
 
                           {/* Drawer Sticky Footer */}

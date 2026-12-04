@@ -20,17 +20,20 @@ namespace API.Controllers
         private readonly IWebHostEnvironment _environment;
         private readonly Microsoft.Extensions.Configuration.IConfiguration _configuration;
         private readonly IDailyAllocationService _dailyAllocationService;
+        private readonly ISectionBatchGuardService _sectionBatchGuardService;
 
         public PapersController(
             ApplicationDbContext context, 
             IWebHostEnvironment environment, 
             Microsoft.Extensions.Configuration.IConfiguration configuration,
-            IDailyAllocationService dailyAllocationService)
+            IDailyAllocationService dailyAllocationService,
+            ISectionBatchGuardService sectionBatchGuardService)
         {
             _context = context;
             _environment = environment;
             _configuration = configuration;
             _dailyAllocationService = dailyAllocationService;
+            _sectionBatchGuardService = sectionBatchGuardService;
         }
 
         [HttpGet("dashboard-stats")]
@@ -324,6 +327,7 @@ namespace API.Controllers
                         subjectIds = p.SubjectPapers.Select(sp => sp.SubjectId).ToList(),
                         totalScripts = _context.Scripts.Count(s => s.ProjectPaper.PaperId == p.PaperId && (projectId <= 0 || s.ProjectPaper.ProjectId == projectId)),
                         completedScripts = _context.Scripts.Count(s => s.ProjectPaper.PaperId == p.PaperId && (projectId <= 0 || s.ProjectPaper.ProjectId == projectId) && s.Status == ScriptStatus.completed),
+                        evaluatedCopiesCount = _context.Markings.Count(m => m.Script != null && m.Script.ProjectPaper.PaperId == p.PaperId && (projectId <= 0 || m.Script.ProjectPaper.ProjectId == projectId) && m.Status == MarkingStatus.submitted),
                         allocatedScripts = _context.Allocations.Count(a => a.Script.ProjectPaper.PaperId == p.PaperId && (projectId <= 0 || a.Script.ProjectPaper.ProjectId == projectId) && a.AssignmentStatus),
                         pendingScripts = _context.Scripts.Count(s => s.ProjectPaper.PaperId == p.PaperId && (projectId <= 0 || s.ProjectPaper.ProjectId == projectId) && !_context.Allocations.Any(a => a.ScriptId == s.Id && a.AssignmentStatus)),
                         isSectionConfiguredFlag = p.ProjectPapers.Any(pp => (projectId <= 0 || pp.ProjectId == projectId) && pp.IsSectionConfigured),
@@ -382,6 +386,7 @@ namespace API.Controllers
                         p.subjectIds,
                         p.totalScripts,
                         p.completedScripts,
+                        p.evaluatedCopiesCount,
                         p.allocatedScripts,
                         p.pendingScripts,
                         isSectionsConfigured = isConfigured,
@@ -668,6 +673,10 @@ namespace API.Controllers
                     ? paper.ProjectPapers.FirstOrDefault(pp => pp.ProjectId == projectId.Value)
                     : paper.ProjectPapers.FirstOrDefault();
 
+                int evaluatedCopiesCount = targetProjectPaper != null
+                    ? await _context.Markings.CountAsync(m => m.Script != null && m.Script.ProjectPaperId == targetProjectPaper.Id && m.Status == MarkingStatus.submitted)
+                    : await _context.Markings.CountAsync(m => m.Script != null && m.Script.ProjectPaper != null && m.Script.ProjectPaper.PaperId == paper.PaperId && m.Status == MarkingStatus.submitted);
+
                 var paperDto = new PaperDto
                 {
                     PaperId = paper.PaperId,
@@ -688,6 +697,7 @@ namespace API.Controllers
                         : (targetProjectPaper?.BatchId ?? paper.BatchId),
                     IsSectionsConfigured = targetProjectPaper?.IsSectionConfigured ?? false,
                     IsSectionConfigured = targetProjectPaper?.IsSectionConfigured ?? false,
+                    EvaluatedCopiesCount = evaluatedCopiesCount,
                     SubjectIds = paper.SubjectPapers
                         .Select(sp => sp.SubjectId)
                         .ToList(),
@@ -1119,6 +1129,10 @@ namespace API.Controllers
                     });
                 }
 
+                int? resolvedNewBatchId = (paperDto.BatchId.HasValue && paperDto.BatchId.Value > 0)
+                    ? paperDto.BatchId.Value
+                    : (int?)null;
+
                 // Validate if TotalQuestions or MaxMarks conflicts with mapped master sections
                 if (paperDto.MasterSectionIds != null && paperDto.MasterSectionIds.Any())
                 {
@@ -1128,6 +1142,11 @@ namespace API.Controllers
 
                     if (mappedSections.Any())
                     {
+                        if (!resolvedNewBatchId.HasValue && mappedSections[0].BatchId > 0)
+                        {
+                            resolvedNewBatchId = mappedSections[0].BatchId;
+                        }
+
                         int sumQuestions = mappedSections.Sum(sm => sm.TotalQuestions);
                         decimal sumMarks = mappedSections.Sum(sm => sm.TotalMarks);
 
@@ -1149,13 +1168,61 @@ namespace API.Controllers
                     }
                 }
 
+                // Guard section batch / configuration / status updates against evaluated & draft markings BEFORE mutating entities
+                if (paperDto.ProjectId.HasValue && paperDto.ProjectId.Value > 0)
+                {
+                    var proj = await _context.Projects.FindAsync(paperDto.ProjectId.Value);
+                    if (proj != null && !proj.IsActive)
+                    {
+                        return BadRequest(new { success = false, message = "Cannot update paper for an inactive project. Please activate the project first." });
+                    }
+
+                    var existingPp = paper.ProjectPapers.FirstOrDefault(x => x.ProjectId == paperDto.ProjectId.Value);
+                    if (existingPp != null)
+                    {
+                        bool isClearingSections = paperDto.ClearSections && (existingPp.IsSectionConfigured || existingPp.BatchId.HasValue);
+                        bool isChangingBatch = resolvedNewBatchId.HasValue && existingPp.BatchId != resolvedNewBatchId.Value;
+                        bool isUpdatingStatus = paperDto.IsActive != paper.IsActive || paperDto.IsActive != existingPp.IsActive;
+
+                        if (isClearingSections || isChangingBatch || isUpdatingStatus)
+                        {
+                            var (allowed, guardError) = await _sectionBatchGuardService.ValidateAndCleanupDraftMarkingsAsync(new[] { existingPp.Id });
+                            if (!allowed)
+                            {
+                                return BadRequest(new { success = false, message = guardError });
+                            }
+                        }
+                    }
+                }
+                else
+                {
+                    bool isChangingBatch = resolvedNewBatchId.HasValue && paper.BatchId != resolvedNewBatchId.Value;
+                    bool isUpdatingStatus = paperDto.IsActive != paper.IsActive;
+                    if (isChangingBatch || isUpdatingStatus || paperDto.ClearSections)
+                    {
+                        var ppIds = paper.ProjectPapers.Select(x => x.Id).ToList();
+                        var (allowed, guardError) = await _sectionBatchGuardService.ValidateAndCleanupDraftMarkingsAsync(ppIds);
+                        if (!allowed)
+                        {
+                            return BadRequest(new { success = false, message = guardError });
+                        }
+                    }
+                }
+
                 if (!string.IsNullOrEmpty(paperDto.PaperCode)) paper.PaperCode = paperDto.PaperCode;
                 paper.PaperName = paperDto.PaperName;
                 paper.PaperNumber = paperDto.PaperNumber;
                 paper.MaxMarks = Math.Round(paperDto.MaxMarks, 2, MidpointRounding.AwayFromZero);
                 paper.TotalQuestions = paperDto.TotalQuestions;
                 paper.Description = paperDto.Description;
-                if (paperDto.BatchId.HasValue) paper.BatchId = paperDto.BatchId.Value;
+                if (paperDto.ClearSections)
+                {
+                    paper.BatchId = null;
+                }
+                else if (resolvedNewBatchId.HasValue)
+                {
+                    paper.BatchId = resolvedNewBatchId.Value;
+                }
                 paper.IsActive = paperDto.IsActive;
                 if (paperDto.UniversityId.HasValue && paperDto.UniversityId.Value > 0)
                 {
@@ -1166,22 +1233,27 @@ namespace API.Controllers
                 // Update ProjectPaper details if projectId is provided
                 if (paperDto.ProjectId.HasValue && paperDto.ProjectId.Value > 0)
                 {
-                    var proj = await _context.Projects.FindAsync(paperDto.ProjectId.Value);
-                    if (proj != null && !proj.IsActive)
-                    {
-                        return BadRequest(new { success = false, message = "Cannot update paper for an inactive project. Please activate the project first." });
-                    }
-
                     var pp = await _context.ProjectPapers.FirstOrDefaultAsync(x => x.PaperId == paper.PaperId && x.ProjectId == paperDto.ProjectId.Value);
                     if (pp != null)
                     {
                         if (paperDto.CatchNo != null) pp.CatchNo = paperDto.CatchNo.Trim();
                         if (paperDto.QuestionPaperPdfUrl != null) pp.QuestionPaperPdfUrl = paperDto.QuestionPaperPdfUrl;
-                        if (paperDto.BatchId.HasValue && paperDto.BatchId.Value > 0)
+                        if (paperDto.ClearSections)
                         {
-                            pp.BatchId = paperDto.BatchId.Value;
+                            pp.BatchId = null;
+                            pp.IsSectionConfigured = false;
+                            var existingSecs = await _context.Sections.Where(s => s.PaperId == paper.PaperId).ToListAsync();
+                            if (existingSecs.Any())
+                            {
+                                _context.Sections.RemoveRange(existingSecs);
+                            }
+                        }
+                        else if (resolvedNewBatchId.HasValue)
+                        {
+                            pp.BatchId = resolvedNewBatchId.Value;
                             pp.IsSectionConfigured = true;
                         }
+                        pp.IsActive = paperDto.IsActive;
                         pp.UpdatedAt = DateTime.UtcNow;
                         _context.ProjectPapers.Update(pp);
                     }
@@ -1193,9 +1265,9 @@ namespace API.Controllers
                             PaperId = paper.PaperId,
                             CatchNo = paperDto.CatchNo?.Trim() ?? "",
                             QuestionPaperPdfUrl = paperDto.QuestionPaperPdfUrl ?? "",
-                            BatchId = paperDto.BatchId.HasValue && paperDto.BatchId.Value > 0 ? paperDto.BatchId.Value : null,
-                            IsActive = true,
-                            IsSectionConfigured = _context.Sections.Any(s => s.PaperId == paper.PaperId) || (paperDto.BatchId.HasValue && paperDto.BatchId.Value > 0),
+                            BatchId = resolvedNewBatchId,
+                            IsActive = paperDto.IsActive,
+                            IsSectionConfigured = !paperDto.ClearSections && (_context.Sections.Any(s => s.PaperId == paper.PaperId) || resolvedNewBatchId.HasValue),
                             IsExaminerAssigned = false,
                             CreatedAt = DateTime.UtcNow,
                             UpdatedAt = DateTime.UtcNow

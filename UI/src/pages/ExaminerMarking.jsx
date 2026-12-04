@@ -486,9 +486,9 @@ const ExaminerMarking = () => {
         setIsLandmarkerLoaded(true);
 
         let profileImageBase64 = user?.profileImage;
-        if (!profileImageBase64 && examinerId) {
+        if (profileImageBase64 === undefined && examinerId) {
           try {
-            const fetchedUser = await userService.getUserById(examinerId);
+            const fetchedUser = await userService.getMe({ hideErrorToast: true });
             if (fetchedUser && fetchedUser.profileImage) {
               profileImageBase64 = fetchedUser.profileImage;
             }
@@ -927,9 +927,13 @@ const ExaminerMarking = () => {
       
       // Reset marks for all questions to recalculate from annotations
       Object.keys(updated).forEach(id => {
-        updated[id].marksAwarded = 0;
-        updated[id].isAttempted = false;
-        updated[id].isSkipped = false;
+        updated[id] = {
+          ...updated[id],
+          marksAwarded: 0,
+          isAttempted: false,
+          // Preserve skipped status since skipped questions do not render canvas annotations
+          isSkipped: Boolean(prev[id]?.isSkipped),
+        };
       });
 
       // Sum marks from annotations for each question
@@ -999,6 +1003,7 @@ const ExaminerMarking = () => {
 
               updated[q.questionId].marksAwarded = anno.marks;
               updated[q.questionId].isAttempted = true;
+              updated[q.questionId].isSkipped = false;
               
               // Cap at max marks for this specific question/sub-part
               if (updated[q.questionId].marksAwarded > q.marks) {
@@ -1382,6 +1387,99 @@ const ExaminerMarking = () => {
       calculateTotal(updated);
       return updated;
     });
+  };
+
+  const handleSetQuestionSkipped = (target, skipped) => {
+    const q = findQuestion(target);
+    if (!q) return;
+    setQuestionMarks((prev) => {
+      const current = prev[q.questionId] || {};
+      const updated = {
+        ...prev,
+        [q.questionId]: {
+          ...current,
+          marksAwarded: skipped ? 0 : (current.marksAwarded || 0),
+          isAttempted: skipped ? false : Boolean(current.isAttempted),
+          isSkipped: Boolean(skipped),
+        },
+      };
+      calculateTotal(updated);
+      return updated;
+    });
+  };
+
+  const handleSkipAllRemaining = () => {
+    if (isEffectiveReadOnly) return;
+
+    const remainingCount = sections
+      .flatMap((sec) => sec.questions || [])
+      .filter((q) => {
+        const cur = questionMarks[q.questionId];
+        return !cur || (!cur.isAttempted && !(Number(cur.marksAwarded) > 0) && !cur.isSkipped);
+      }).length;
+
+    if (remainingCount === 0) {
+      message.info("All questions are already attempted or skipped.");
+      return;
+    }
+
+    setQuestionMarks((prev) => {
+      const updated = { ...prev };
+      sections.forEach((sec) => {
+        (sec.questions || []).forEach((q) => {
+          const cur = updated[q.questionId];
+          const isAlreadyHandled =
+            cur && (cur.isAttempted || Number(cur.marksAwarded) > 0 || cur.isSkipped);
+          if (!isAlreadyHandled) {
+            updated[q.questionId] = {
+              ...(cur || { questionId: q.questionId, maxMarks: q.marks }),
+              marksAwarded: 0,
+              isAttempted: false,
+              isSkipped: true,
+              remarks: cur?.remarks || "",
+            };
+          }
+        });
+      });
+      calculateTotal(updated);
+      return updated;
+    });
+
+    message.success(`Marked ${remainingCount} remaining question${remainingCount === 1 ? '' : 's'} as skipped.`);
+  };
+
+  const handleClearAllSkipped = () => {
+    if (isEffectiveReadOnly) return;
+
+    const skippedCount = sections
+      .flatMap((sec) => sec.questions || [])
+      .filter((q) => questionMarks[q.questionId]?.isSkipped).length;
+
+    if (skippedCount === 0) {
+      message.info("No skipped questions to clear.");
+      return;
+    }
+
+    setQuestionMarks((prev) => {
+      const updated = { ...prev };
+      sections.forEach((sec) => {
+        (sec.questions || []).forEach((q) => {
+          const cur = updated[q.questionId];
+          if (cur?.isSkipped) {
+            updated[q.questionId] = {
+              ...cur,
+              marksAwarded: 0,
+              isAttempted: false,
+              isSkipped: false,
+            };
+          }
+        });
+      });
+      calculateTotal(updated);
+      return updated;
+    });
+
+    message.success(`Removed ${skippedCount} question${skippedCount === 1 ? '' : 's'} from skipped.`);
   };
 
   const handleNextQuestion = (justMarkedAnno = null) => {
@@ -1834,6 +1932,7 @@ const ExaminerMarking = () => {
             canAttemptQuestion={canAttemptQuestion}
             getQuestionBlockedReason={getQuestionBlockedReason}
             questionMarks={questionMarks}
+            onSetQuestionSkipped={handleSetQuestionSkipped}
             onToggleQp={() => {
               if (!effectiveQpPdfUrl) {
                 message.info("Question paper PDF is not available for this paper.");
@@ -1872,6 +1971,8 @@ const ExaminerMarking = () => {
               }
             }}
             onGroupSwitch={handleOpenGroupSwitch}
+            onSkipAllRemaining={handleSkipAllRemaining}
+            onClearAllSkipped={handleClearAllSkipped}
           />
 
           <RemarksSection

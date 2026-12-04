@@ -131,6 +131,9 @@ builder.Services.AddSingleton<IEncryptionService, EncryptionService>();
 // Add Script Security Service (Access control & external URL protection)
 builder.Services.AddScoped<IScriptSecurityService, ScriptSecurityService>();
 
+// Add Section Batch Guard Service (prevents batch/status updates on evaluated copies & cleans draft markings)
+builder.Services.AddScoped<ISectionBatchGuardService, SectionBatchGuardService>();
+
 // Add CORS with credentials support for session cookies
 builder.Services.AddCors(options => {
     options.AddDefaultPolicy(policy => {

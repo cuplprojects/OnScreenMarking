@@ -20,13 +20,16 @@ namespace API.Controllers
     {
         private readonly ApplicationDbContext _context;
         private readonly IDailyAllocationService _dailyAllocationService;
+        private readonly ISectionBatchGuardService _sectionBatchGuardService;
 
         public ProjectPaperSectionController(
             ApplicationDbContext context,
-            IDailyAllocationService dailyAllocationService)
+            IDailyAllocationService dailyAllocationService,
+            ISectionBatchGuardService sectionBatchGuardService)
         {
             _context = context;
             _dailyAllocationService = dailyAllocationService;
+            _sectionBatchGuardService = sectionBatchGuardService;
         }
 
         private async Task<(int typeId, string typeName)> ResolveQuestionTypeAsync(int? dtoTypeId, string? dtoTypeName)
@@ -1086,6 +1089,15 @@ namespace API.Controllers
                 // Use the first master's BatchId as the canonical batch for this paper.
                 int batchId = masters.First().BatchId;
 
+                if (projectPaper.BatchId != batchId || (request.OverwriteExisting && projectPaper.IsSectionConfigured))
+                {
+                    var (allowed, guardError) = await _sectionBatchGuardService.ValidateAndCleanupDraftMarkingsAsync(new[] { projectPaper.Id });
+                    if (!allowed)
+                    {
+                        return BadRequest(new { success = false, message = guardError });
+                    }
+                }
+
                 projectPaper.IsSectionConfigured = true;
                 projectPaper.BatchId             = batchId;
                 projectPaper.UpdatedAt           = DateTime.UtcNow;
@@ -1152,6 +1164,15 @@ namespace API.Controllers
 
                 if (!masterSections.Any())
                     return BadRequest(new { success = false, message = "Master paper has no sections to import" });
+
+                if (request.OverwriteExisting && projectPaper.IsSectionConfigured)
+                {
+                    var (allowed, guardError) = await _sectionBatchGuardService.ValidateAndCleanupDraftMarkingsAsync(new[] { projectPaper.Id });
+                    if (!allowed)
+                    {
+                        return BadRequest(new { success = false, message = guardError });
+                    }
+                }
 
                 // Determine or generate a batch id
                 int resolvedBatchId = projectPaper.BatchId ?? 0;

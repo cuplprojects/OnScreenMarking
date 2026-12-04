@@ -98,7 +98,7 @@ const Navbar = () => {
     <>
       <header
         style={{ height: 'var(--nav-height)' }}
-        className="sticky top-0 z-50 w-full bg-white border-b border-gray-100 flex items-center justify-between px-4 shrink-0 shadow-[0_1px_3px_rgba(0,0,0,0.06)]"
+        className="sticky top-0 z-[60] w-full bg-white border-b border-gray-100 flex items-center justify-between px-4 shrink-0 shadow-[0_1px_3px_rgba(0,0,0,0.06)]"
       >
         {/* ── Left: Hamburger + Brand ── */}
         <div className="flex items-center gap-3">
@@ -187,7 +187,7 @@ const Navbar = () => {
             </button>
 
             {notificationsOpen && (
-              <div className="absolute right-0 mt-2 w-80 sm:w-96 bg-white rounded-2xl shadow-2xl border border-gray-150/80 z-50 overflow-hidden animate-in fade-in slide-in-from-top-2 duration-150">
+              <div className="absolute right-0 mt-2 w-80 sm:w-96 bg-white rounded-2xl shadow-2xl border border-gray-150/80 z-[70] overflow-hidden animate-in fade-in slide-in-from-top-2 duration-150">
                 {/* Header */}
                 <div className="px-4 py-3 bg-gradient-to-r from-gray-50 to-teal-50/40 border-b border-gray-100 flex items-center justify-between">
                   <div className="flex items-center gap-2">
@@ -318,7 +318,7 @@ const Navbar = () => {
             </button>
 
             {profileOpen && (
-              <div className="absolute right-0 mt-2 w-48 bg-white rounded-xl shadow-xl border border-gray-100 py-2 z-50 animate-in fade-in slide-in-from-top-2 duration-200">
+              <div className="absolute right-0 mt-2 w-48 bg-white rounded-xl shadow-xl border border-gray-100 py-2 z-[70] animate-in fade-in slide-in-from-top-2 duration-200">
                 <Link
                   to="/profile"
                   onClick={() => setProfileOpen(false)}
