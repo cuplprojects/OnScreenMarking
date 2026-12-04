@@ -609,6 +609,14 @@ export default function PapersManagement({ isTab = false }) {
     }
     if (selectedPaperIds.length === 0) return message.error("Select target papers first");
 
+    const evaluatedSelectedPapers = papers.filter(
+      p => selectedPaperIds.includes(p.paperId) && Number(p.evaluatedCopiesCount ?? 0) > 0
+    );
+    if (evaluatedSelectedPapers.length > 0) {
+      const evalCount = evaluatedSelectedPapers.reduce((sum, p) => sum + Number(p.evaluatedCopiesCount || 0), 0);
+      return message.error(`${evalCount} copie(s) are already evaluated. Cannot update section batch.`);
+    }
+
     setImportingSections(true);
     try {
       if (importSectionMode === 'master') {
@@ -631,6 +639,7 @@ export default function PapersManagement({ isTab = false }) {
           return;
         }
         await sectionService.importSections({
+          projectId: projectId ? parseInt(projectId, 10) : null,
           sourcePaperId: parseInt(sourcePaperId, 10),
           targetPaperIds: selectedPaperIds
         });
@@ -643,7 +652,9 @@ export default function PapersManagement({ isTab = false }) {
       setSourcePaperId("");
       refreshTable();
     } catch (err) {
-      message.error("Failed to import sections: " + (err.response?.data?.message || err.message));
+      if (!err?.message) {
+        message.error("Failed to import sections");
+      }
     } finally {
       setImportingSections(false);
     }
@@ -4616,7 +4627,16 @@ export default function PapersManagement({ isTab = false }) {
                 {/* ------------------------------------------------------------------ */}
                 {/* Import Sections Modal */}
                 {/* ------------------------------------------------------------------ */}
-                {showImportSectionsModal && (
+                {showImportSectionsModal && (() => {
+                  const evaluatedSelectedPapers = papers.filter(
+                    p => selectedPaperIds.includes(p.paperId) && Number(p.evaluatedCopiesCount ?? 0) > 0
+                  );
+                  const hasEvaluatedTargetPaper = evaluatedSelectedPapers.length > 0;
+                  const totalEvaluatedTargetCopies = evaluatedSelectedPapers.reduce(
+                    (sum, p) => sum + Number(p.evaluatedCopiesCount || 0),
+                    0
+                  );
+                  return (
                   <div className="fixed inset-0 z-50 flex items-center justify-center bg-gray-900/40 p-4">
                     <div className="bg-white rounded-2xl w-full max-w-lg shadow-2xl animate-in zoom-in-95 duration-200 overflow-hidden">
                       <div className="py-5 border-b border-gray-100 flex items-center justify-between bg-gray-50/50 md:px-6 px-4">
@@ -4631,6 +4651,15 @@ export default function PapersManagement({ isTab = false }) {
                           <X size={18} />
                         </button>
                       </div>
+
+                      {hasEvaluatedTargetPaper && (
+                        <div className="mx-4 md:mx-6 mt-4 p-3 rounded-xl bg-amber-50 border border-amber-200 flex items-start gap-2.5">
+                          <AlertCircle size={16} className="text-amber-600 shrink-0 mt-0.5" />
+                          <div className="text-[11px] font-bold text-amber-900 leading-snug">
+                            {totalEvaluatedTargetCopies} copie(s) are already evaluated ({evaluatedSelectedPapers.map(p => p.paperCode).join(", ")}). Cannot update section batch.
+                          </div>
+                        </div>
+                      )}
 
                       {/* Tab Selector */}
                       <div className="flex border-b border-gray-200 bg-gray-50/50 pt-3 gap-4 md:px-6 px-4">
@@ -4756,11 +4785,16 @@ export default function PapersManagement({ isTab = false }) {
                                               {isPreviewOpen ? "Hide" : "Preview"}
                                             </button>
 
-                                            <label className="flex items-center cursor-pointer rounded-lg hover:bg-gray-50 p-1">
+                                            <label className={`flex items-center rounded-lg p-1 ${hasEvaluatedTargetPaper ? 'cursor-not-allowed opacity-60' : 'cursor-pointer hover:bg-gray-50'}`}>
                                               <input
                                                 type="checkbox"
                                                 checked={isBatchApplied}
+                                                disabled={hasEvaluatedTargetPaper}
                                                 onChange={(e) => {
+                                                  if (hasEvaluatedTargetPaper) {
+                                                    message.error(`${totalEvaluatedTargetCopies} copie(s) are already evaluated. Cannot update section batch.`);
+                                                    return;
+                                                  }
                                                   if (e.target.checked) {
                                                     setSelectedMasterSectionIds(prev => [
                                                       ...prev,
@@ -4891,8 +4925,15 @@ export default function PapersManagement({ isTab = false }) {
                             <div className="flex items-center justify-between pt-2">
                               <button
                                 type="button"
-                                onClick={() => setSelectedMasterSectionIds(safeSectionMasters.map(m => m.id))}
-                                className="text-[11px] text-teal-700 font-bold hover:underline"
+                                disabled={hasEvaluatedTargetPaper}
+                                onClick={() => {
+                                  if (hasEvaluatedTargetPaper) {
+                                    message.error(`${totalEvaluatedTargetCopies} copie(s) are already evaluated. Cannot update section batch.`);
+                                    return;
+                                  }
+                                  setSelectedMasterSectionIds(safeSectionMasters.map(m => m.id));
+                                }}
+                                className={`text-[11px] font-bold ${hasEvaluatedTargetPaper ? 'text-gray-400 cursor-not-allowed' : 'text-teal-700 hover:underline'}`}
                               >
                                 Select All
                               </button>
@@ -4952,7 +4993,8 @@ export default function PapersManagement({ isTab = false }) {
                       </form>
                     </div>
                   </div>
-                )}
+                  );
+                })()}
 
                 {/* ------------------------------------------------------------------ */}
                 {/* Examiner Allocation Modal */}

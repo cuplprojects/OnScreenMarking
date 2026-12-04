@@ -1691,8 +1691,13 @@ namespace API.Controllers
                     return BadRequest(new { success = false, message = "Source paper has no sections to import" });
 
                 var targetIds = request.TargetPaperIds.Where(id => id != request.SourcePaperId).Distinct().ToList();
-                var targetPpIds = await _context.ProjectPapers
-                    .Where(pp => targetIds.Contains(pp.PaperId))
+                var targetPpQuery = _context.ProjectPapers
+                    .Where(pp => targetIds.Contains(pp.PaperId));
+                if (request.ProjectId.HasValue && request.ProjectId.Value > 0)
+                {
+                    targetPpQuery = targetPpQuery.Where(pp => pp.ProjectId == request.ProjectId.Value);
+                }
+                var targetPpIds = await targetPpQuery
                     .Select(pp => pp.Id)
                     .ToListAsync();
 
@@ -1790,6 +1795,12 @@ namespace API.Controllers
                     }
 
                     var firstSecBatch = sourceSections.FirstOrDefault(s => s.BatchId > 0)?.BatchId;
+                    var targetPpUpdateQuery = _context.ProjectPapers.Where(pp => pp.PaperId == targetPaperId);
+                    if (request.ProjectId.HasValue && request.ProjectId.Value > 0)
+                    {
+                        targetPpUpdateQuery = targetPpUpdateQuery.Where(pp => pp.ProjectId == request.ProjectId.Value);
+                    }
+
                     if (firstSecBatch.HasValue && firstSecBatch.Value > 0)
                     {
                         await _context.Papers
@@ -1798,8 +1809,7 @@ namespace API.Controllers
                                 .SetProperty(p => p.BatchId, firstSecBatch.Value)
                                 .SetProperty(p => p.UpdatedAt, DateTime.UtcNow));
 
-                        await _context.ProjectPapers
-                            .Where(pp => pp.PaperId == targetPaperId)
+                        await targetPpUpdateQuery
                             .ExecuteUpdateAsync(setter => setter
                                 .SetProperty(p => p.BatchId, firstSecBatch.Value)
                                 .SetProperty(p => p.IsSectionConfigured, true)
@@ -1807,8 +1817,7 @@ namespace API.Controllers
                     }
                     else
                     {
-                        await _context.ProjectPapers
-                            .Where(pp => pp.PaperId == targetPaperId)
+                        await targetPpUpdateQuery
                             .ExecuteUpdateAsync(setter => setter
                                 .SetProperty(p => p.IsSectionConfigured, true)
                                 .SetProperty(p => p.UpdatedAt, DateTime.UtcNow));
@@ -1931,7 +1940,7 @@ namespace API.Controllers
 
                 var candidatePps = await candidatePpsQuery.ToListAsync();
                 var guardedPpIds = candidatePps
-                    .Where(pp => pp.BatchId != masterBatchId || (request.OverwriteExisting && pp.IsSectionConfigured))
+                    .Where(pp => pp.BatchId != masterBatchId || pp.IsSectionConfigured || request.OverwriteExisting)
                     .Select(pp => pp.Id)
                     .ToList();
 
@@ -2252,6 +2261,7 @@ namespace API.Controllers
     {
         public int SourcePaperId { get; set; }
         public List<int> TargetPaperIds { get; set; }
+        public int? ProjectId { get; set; }
     }
 
     public class ImportMasterSectionsRequest
