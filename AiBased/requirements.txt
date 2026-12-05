@@ -1,0 +1,11 @@
+fastapi==0.115.12
+uvicorn[standard]==0.34.0
+python-multipart==0.0.20
+PyMuPDF==1.25.5
+opencv-python-headless==4.11.0.86
+Pillow==11.1.0
+pydantic==2.10.6
+httpx==0.28.1
+python-dotenv==1.2.4
+# Optional OCR fallback: install pytesseract and the Tesseract system executable
+pytesseract==0.3.13
