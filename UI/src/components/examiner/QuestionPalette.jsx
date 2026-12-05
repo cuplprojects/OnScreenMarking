@@ -65,10 +65,14 @@ export const QuestionItem = ({
           : isGroupDisabled
           ? "bg-gray-100 border-gray-200 text-gray-400 cursor-pointer opacity-60 shadow-none hover:bg-amber-50 hover:border-amber-300 hover:text-amber-800"
           : isSelected 
-          ? (hasMarks 
+          ? (isSkipped
+              ? "bg-orange-500 text-white border-orange-600 ring-2 ring-orange-300 font-bold z-10 scale-105 shadow-sm cursor-pointer"
+              : Number(m.marksAwarded) > 0
               ? "bg-green-700 text-white border-green-800 ring-2 ring-green-400 font-bold z-10 scale-105 shadow-sm cursor-pointer" 
               : "bg-red-700 text-white border-red-800 ring-2 ring-red-400 font-bold z-10 scale-105 shadow-sm cursor-pointer")
-          : (hasMarks
+          : isSkipped
+          ? "bg-orange-100/75 border-orange-300 text-orange-950 hover:bg-orange-100 font-semibold cursor-pointer"
+          : (Number(m.marksAwarded) > 0
               ? "bg-green-50 border-green-300 text-green-900 hover:bg-green-100 font-semibold cursor-pointer"
               : isSectionMaxMet
               ? "bg-gray-100 border-gray-300 text-gray-500 hover:bg-gray-200 font-normal opacity-75 cursor-pointer"
@@ -90,22 +94,6 @@ export const QuestionItem = ({
             } (Click to ${isCompleted ? 'edit/clear marks' : 'award marks'})`
       }
     >
-      {groupCode && (
-        <span 
-          className={`absolute -top-1 -right-1 text-[7.5px] font-extrabold px-1 py-0.2 rounded-full border shadow-xs leading-none z-10 ${
-            isGroupConflict
-              ? 'bg-amber-400 text-amber-950 border-amber-600'
-              : isGroupDisabled
-              ? 'bg-gray-200 text-gray-500 border-gray-300'
-              : isSelected
-              ? 'bg-white text-teal-800 border-teal-300'
-              : 'bg-amber-100 text-amber-800 border-amber-300'
-          }`}
-          title={`Optional Group ${groupCode}`}
-        >
-          {groupCode}
-        </span>
-      )}
       <span className="font-bold text-[11px] leading-tight">{displayQNo}</span>
       <span className={`text-[8.5px] font-bold leading-tight mt-0.5 ${
         isGroupConflict
@@ -113,8 +101,10 @@ export const QuestionItem = ({
           : isGroupDisabled 
           ? 'text-gray-400 font-normal' 
           : isSelected 
-          ? 'text-white' 
-          : (hasMarks ? 'text-green-800' : isSectionMaxMet ? 'text-gray-500' : 'text-red-700')
+          ? 'text-white'
+          : isSkipped
+          ? 'text-orange-700'
+          : (Number(m.marksAwarded) > 0 ? 'text-green-800' : isSectionMaxMet ? 'text-gray-500' : 'text-red-700')
       }`}>
         {isGroupConflict ? (
           <span className="inline-flex items-center gap-0.5">

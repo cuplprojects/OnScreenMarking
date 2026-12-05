@@ -16,6 +16,8 @@ import {
   Barcode,
   Check,
   Lock,
+  Shield,
+  ClipboardList,
   AlertTriangle,
   Clock
 } from "lucide-react";
@@ -1875,7 +1877,7 @@ const ExaminerMarking = () => {
       {isAdmin && (
         <div className="bg-amber-50 border-b border-amber-200 px-4 py-2 flex items-center justify-between text-amber-900 text-xs font-semibold z-10 shadow-sm">
           <div className="flex items-center gap-2">
-            <span className="text-base">🛡️</span>
+            <Shield size={15} className="text-amber-700 shrink-0" />
             <span><strong>Admin Inspection View:</strong> You have read-only access to view this script and evaluation marks. Marking updates and modifications are restricted.</span>
           </div>
           <span className="text-[10px] uppercase font-bold tracking-wider px-2 py-0.5 rounded bg-amber-200 text-amber-900 border border-amber-300">Read-Only</span>
@@ -1884,7 +1886,7 @@ const ExaminerMarking = () => {
       {isCoordinator && (
         <div className="bg-blue-50 border-b border-blue-200 px-4 py-2 flex items-center justify-between text-blue-900 text-xs font-semibold z-10 shadow-sm">
           <div className="flex items-center gap-2">
-            <span className="text-base">📋</span>
+            <ClipboardList size={15} className="text-blue-700 shrink-0" />
             <span><strong>Coordinator View:</strong> You have read-only access to inspect this script. Only the allocated examiner may allot or update marks.</span>
           </div>
           <span className="text-[10px] uppercase font-bold tracking-wider px-2 py-0.5 rounded bg-blue-200 text-blue-900 border border-blue-300">Read-Only</span>
@@ -1893,7 +1895,7 @@ const ExaminerMarking = () => {
       {!isAdmin && !isCoordinator && isMarkingSubmitted && (
         <div className="bg-emerald-50 border-b border-emerald-200 px-4 py-2 flex items-center justify-between text-emerald-900 text-xs font-semibold z-10 shadow-sm">
           <div className="flex items-center gap-2">
-            <span className="text-base">🔒</span>
+            <Lock size={15} className="text-emerald-700 shrink-0" />
             <span><strong>Submitted Evaluation:</strong> This script marking has been submitted and locked. Marks are displayed in read-only mode.</span>
           </div>
           <span className="text-[10px] uppercase font-bold tracking-wider px-2 py-0.5 rounded bg-emerald-200 text-emerald-900 border border-emerald-300">Submitted</span>
@@ -1915,6 +1917,7 @@ const ExaminerMarking = () => {
         <section className="flex-1 relative bg-white rounded-lg shadow-md border border-gray-200 overflow-hidden flex flex-col min-w-0 transition-all">
           <PDFAnnotator 
             ref={annotatorRef}
+            examinerId={examinerId}
             onAnnotationsChange={handleAnnotationsChange}
             currentQuestion={selectedQuestion ? findQuestionById(selectedQuestion) : null}
             currentQuestionId={selectedQuestion ? (() => {

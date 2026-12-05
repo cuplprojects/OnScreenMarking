@@ -1411,9 +1411,15 @@ namespace API.Controllers
                 if (paper == null)
                     return NotFound(new { success = false, message = "Paper not found" });
 
-                var basePath = _configuration["StorageSettings:BasePath"];
                 var projFolder = (projectId.HasValue && projectId.Value > 0) ? projectId.Value.ToString() : "master";
-                var targetFolder = Path.Combine(basePath, "OSM", projFolder, paper.PaperId.ToString(), "questionpaperpdf");
+                var baseOsmPath = _configuration["StorageSettings:BaseOsmPath"];
+                var basePath = _configuration["StorageSettings:BasePath"];
+                var osmRoot = !string.IsNullOrWhiteSpace(baseOsmPath)
+                    ? baseOsmPath
+                    : !string.IsNullOrWhiteSpace(basePath)
+                    ? Path.Combine(basePath, "OSM")
+                    : Path.Combine(Directory.GetCurrentDirectory(), "wwwroot", "storage", "OSM");
+                var targetFolder = Path.Combine(osmRoot, projFolder, paper.PaperId.ToString(), "questionpaperpdf");
                 if (!Directory.Exists(targetFolder))
                 {
                     Directory.CreateDirectory(targetFolder);
