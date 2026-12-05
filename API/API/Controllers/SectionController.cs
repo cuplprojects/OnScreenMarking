@@ -16,6 +16,7 @@ namespace API.Controllers
     {
         private readonly ApplicationDbContext _context;
         private readonly IDailyAllocationService? _dailyAllocationService;
+        private readonly ISectionBatchGuardService _sectionBatchGuardService;
 
         private async Task<(int typeId, string typeName)> ResolveQuestionTypeAsync(int? dtoTypeId, string? dtoTypeName)
         {
@@ -52,9 +53,13 @@ namespace API.Controllers
             return (defaultQt.QuestionTypeId, defaultQt.QuestionTypeName);
         }
 
-        public SectionController(ApplicationDbContext context, IDailyAllocationService? dailyAllocationService = null)
+        public SectionController(
+            ApplicationDbContext context,
+            ISectionBatchGuardService sectionBatchGuardService,
+            IDailyAllocationService? dailyAllocationService = null)
         {
             _context = context;
+            _sectionBatchGuardService = sectionBatchGuardService;
             _dailyAllocationService = dailyAllocationService;
         }
 
@@ -445,18 +450,28 @@ namespace API.Controllers
 
                         foreach (var grp in grouped)
                         {
-                            var distinctMarks = grp.Select(q => Math.Round(q.Marks, 2, MidpointRounding.AwayFromZero)).Distinct().ToList();
-                            if (distinctMarks.Count > 1)
+                            var questionAggregates = grp
+                                .GroupBy(q => (q.QuestionNo ?? "").Trim().ToUpper())
+                                .Select(g => new {
+                                    QuestionNo = g.First().QuestionNo,
+                                    TotalMarks = Math.Round(g.Sum(x => x.Marks), 2, MidpointRounding.AwayFromZero),
+                                    Parts = g.Where(x => !string.IsNullOrWhiteSpace(x.Part) && x.Part != "Part").Select(x => x.Part).ToList()
+                                })
+                                .ToList();
+
+                            if (questionAggregates.Count > 1)
                             {
-                                var qList = grp.ToList();
-                                var first = qList[0];
-                                var second = qList.FirstOrDefault(x => Math.Abs(x.Marks - first.Marks) > 0.001m);
-                                var q1Label = !string.IsNullOrWhiteSpace(first.Part) ? $"Q{first.QuestionNo} ({first.Part})" : $"Q{first.QuestionNo}";
-                                var q2Label = second != null ? (!string.IsNullOrWhiteSpace(second.Part) ? $"Q{second.QuestionNo} ({second.Part})" : $"Q{second.QuestionNo}") : "another question";
-                                return BadRequest(new { 
-                                    success = false, 
-                                    message = $"Questions in Optional Group '{grp.Key}' in section '{s.Name}' must have the same marks. {q1Label} has {first.Marks}m, but {q2Label} has {second?.Marks}m." 
-                                });
+                                var first = questionAggregates[0];
+                                var second = questionAggregates.FirstOrDefault(x => Math.Abs(x.TotalMarks - first.TotalMarks) > 0.001m);
+                                if (second != null)
+                                {
+                                    var q1Label = first.Parts.Any() ? $"Q{first.QuestionNo} ({string.Join(", ", first.Parts)})" : $"Q{first.QuestionNo}";
+                                    var q2Label = second.Parts.Any() ? $"Q{second.QuestionNo} ({string.Join(", ", second.Parts)})" : $"Q{second.QuestionNo}";
+                                    return BadRequest(new { 
+                                        success = false, 
+                                        message = $"Questions in Optional Group '{grp.Key}' in section '{s.Name}' must have the same total marks. {q1Label} has {first.TotalMarks}m, but {q2Label} has {second.TotalMarks}m." 
+                                    });
+                                }
                             }
                         }
                     }
@@ -805,18 +820,28 @@ namespace API.Controllers
 
                         foreach (var grp in grouped)
                         {
-                            var distinctMarks = grp.Select(q => Math.Round(q.Marks, 2, MidpointRounding.AwayFromZero)).Distinct().ToList();
-                            if (distinctMarks.Count > 1)
+                            var questionAggregates = grp
+                                .GroupBy(q => (q.QuestionNo ?? "").Trim().ToUpper())
+                                .Select(g => new {
+                                    QuestionNo = g.First().QuestionNo,
+                                    TotalMarks = Math.Round(g.Sum(x => x.Marks), 2, MidpointRounding.AwayFromZero),
+                                    Parts = g.Where(x => !string.IsNullOrWhiteSpace(x.Part) && x.Part != "Part").Select(x => x.Part).ToList()
+                                })
+                                .ToList();
+
+                            if (questionAggregates.Count > 1)
                             {
-                                var qList = grp.ToList();
-                                var first = qList[0];
-                                var second = qList.FirstOrDefault(x => Math.Abs(x.Marks - first.Marks) > 0.001m);
-                                var q1Label = !string.IsNullOrWhiteSpace(first.Part) ? $"Q{first.QuestionNo} ({first.Part})" : $"Q{first.QuestionNo}";
-                                var q2Label = second != null ? (!string.IsNullOrWhiteSpace(second.Part) ? $"Q{second.QuestionNo} ({second.Part})" : $"Q{second.QuestionNo}") : "another question";
-                                return BadRequest(new { 
-                                    success = false, 
-                                    message = $"Questions in Optional Group '{grp.Key}' in section '{s.Name}' must have the same marks. {q1Label} has {first.Marks}m, but {q2Label} has {second?.Marks}m." 
-                                });
+                                var first = questionAggregates[0];
+                                var second = questionAggregates.FirstOrDefault(x => Math.Abs(x.TotalMarks - first.TotalMarks) > 0.001m);
+                                if (second != null)
+                                {
+                                    var q1Label = first.Parts.Any() ? $"Q{first.QuestionNo} ({string.Join(", ", first.Parts)})" : $"Q{first.QuestionNo}";
+                                    var q2Label = second.Parts.Any() ? $"Q{second.QuestionNo} ({string.Join(", ", second.Parts)})" : $"Q{second.QuestionNo}";
+                                    return BadRequest(new { 
+                                        success = false, 
+                                        message = $"Questions in Optional Group '{grp.Key}' in section '{s.Name}' must have the same total marks. {q1Label} has {first.TotalMarks}m, but {q2Label} has {second.TotalMarks}m." 
+                                    });
+                                }
                             }
                         }
                     }
@@ -1123,7 +1148,7 @@ namespace API.Controllers
                     sectionDto.TotalQuestions = calculatedTotalQuestions;
                 }
 
-                // Validate questions in the same Optional Group have identical marks
+                // Validate questions in the same Optional Group have identical total marks per question number
                 if (sectionDto.Questions != null && sectionDto.Questions.Any())
                 {
                     var grouped = sectionDto.Questions
@@ -1132,18 +1157,28 @@ namespace API.Controllers
 
                     foreach (var grp in grouped)
                     {
-                        var distinctMarks = grp.Select(q => Math.Round(q.Marks, 2, MidpointRounding.AwayFromZero)).Distinct().ToList();
-                        if (distinctMarks.Count > 1)
+                        var questionAggregates = grp
+                            .GroupBy(q => (q.QuestionNo ?? "").Trim().ToUpper())
+                            .Select(g => new {
+                                QuestionNo = g.First().QuestionNo,
+                                TotalMarks = Math.Round(g.Sum(x => x.Marks), 2, MidpointRounding.AwayFromZero),
+                                Parts = g.Where(x => !string.IsNullOrWhiteSpace(x.Part) && x.Part != "Part").Select(x => x.Part).ToList()
+                            })
+                            .ToList();
+
+                        if (questionAggregates.Count > 1)
                         {
-                            var qList = grp.ToList();
-                            var first = qList[0];
-                            var second = qList.FirstOrDefault(x => Math.Abs(x.Marks - first.Marks) > 0.001m);
-                            var q1Label = !string.IsNullOrWhiteSpace(first.Part) ? $"Q{first.QuestionNo} ({first.Part})" : $"Q{first.QuestionNo}";
-                            var q2Label = second != null ? (!string.IsNullOrWhiteSpace(second.Part) ? $"Q{second.QuestionNo} ({second.Part})" : $"Q{second.QuestionNo}") : "another question";
-                            return BadRequest(new { 
-                                success = false, 
-                                message = $"Questions in Optional Group '{grp.Key}' in section '{sectionDto.Name}' must have the same marks. {q1Label} has {first.Marks}m, but {q2Label} has {second?.Marks}m." 
-                            });
+                            var first = questionAggregates[0];
+                            var second = questionAggregates.FirstOrDefault(x => Math.Abs(x.TotalMarks - first.TotalMarks) > 0.001m);
+                            if (second != null)
+                            {
+                                var q1Label = first.Parts.Any() ? $"Q{first.QuestionNo} ({string.Join(", ", first.Parts)})" : $"Q{first.QuestionNo}";
+                                var q2Label = second.Parts.Any() ? $"Q{second.QuestionNo} ({string.Join(", ", second.Parts)})" : $"Q{second.QuestionNo}";
+                                return BadRequest(new { 
+                                    success = false, 
+                                    message = $"Questions in Optional Group '{grp.Key}' in section '{sectionDto.Name}' must have the same total marks. {q1Label} has {first.TotalMarks}m, but {q2Label} has {second.TotalMarks}m." 
+                                });
+                            }
                         }
                     }
                 }
@@ -1333,7 +1368,7 @@ namespace API.Controllers
                 if (section == null)
                     return NotFound(new { success = false, message = "Section not found" });
 
-                // Validate questions in the same Optional Group have identical marks
+                // Validate questions in the same Optional Group have identical total marks per question number
                 if (sectionDto.Questions != null && sectionDto.Questions.Any())
                 {
                     var grouped = sectionDto.Questions
@@ -1342,18 +1377,28 @@ namespace API.Controllers
 
                     foreach (var grp in grouped)
                     {
-                        var distinctMarks = grp.Select(q => Math.Round(q.Marks, 2, MidpointRounding.AwayFromZero)).Distinct().ToList();
-                        if (distinctMarks.Count > 1)
+                        var questionAggregates = grp
+                            .GroupBy(q => (q.QuestionNo ?? "").Trim().ToUpper())
+                            .Select(g => new {
+                                QuestionNo = g.First().QuestionNo,
+                                TotalMarks = Math.Round(g.Sum(x => x.Marks), 2, MidpointRounding.AwayFromZero),
+                                Parts = g.Where(x => !string.IsNullOrWhiteSpace(x.Part) && x.Part != "Part").Select(x => x.Part).ToList()
+                            })
+                            .ToList();
+
+                        if (questionAggregates.Count > 1)
                         {
-                            var qList = grp.ToList();
-                            var first = qList[0];
-                            var second = qList.FirstOrDefault(x => Math.Abs(x.Marks - first.Marks) > 0.001m);
-                            var q1Label = !string.IsNullOrWhiteSpace(first.Part) ? $"Q{first.QuestionNo} ({first.Part})" : $"Q{first.QuestionNo}";
-                            var q2Label = second != null ? (!string.IsNullOrWhiteSpace(second.Part) ? $"Q{second.QuestionNo} ({second.Part})" : $"Q{second.QuestionNo}") : "another question";
-                            return BadRequest(new { 
-                                success = false, 
-                                message = $"Questions in Optional Group '{grp.Key}' in section '{sectionDto.Name}' must have the same marks. {q1Label} has {first.Marks}m, but {q2Label} has {second?.Marks}m." 
-                            });
+                            var first = questionAggregates[0];
+                            var second = questionAggregates.FirstOrDefault(x => Math.Abs(x.TotalMarks - first.TotalMarks) > 0.001m);
+                            if (second != null)
+                            {
+                                var q1Label = first.Parts.Any() ? $"Q{first.QuestionNo} ({string.Join(", ", first.Parts)})" : $"Q{first.QuestionNo}";
+                                var q2Label = second.Parts.Any() ? $"Q{second.QuestionNo} ({string.Join(", ", second.Parts)})" : $"Q{second.QuestionNo}";
+                                return BadRequest(new { 
+                                    success = false, 
+                                    message = $"Questions in Optional Group '{grp.Key}' in section '{sectionDto.Name}' must have the same total marks. {q1Label} has {first.TotalMarks}m, but {q2Label} has {second.TotalMarks}m." 
+                                });
+                            }
                         }
                     }
                 }
@@ -1645,6 +1690,53 @@ namespace API.Controllers
                 if (!sourceSections.Any())
                     return BadRequest(new { success = false, message = "Source paper has no sections to import" });
 
+                var targetIds = request.TargetPaperIds.Where(id => id != request.SourcePaperId).Distinct().ToList();
+                var sourcePaper = await _context.Papers.FirstOrDefaultAsync(p => p.PaperId == request.SourcePaperId);
+                var targetPapers = await _context.Papers.Where(p => targetIds.Contains(p.PaperId)).ToListAsync();
+
+                if (targetPapers.Count > 1)
+                {
+                    var refPaper = targetPapers[0];
+                    bool hasMismatch = targetPapers.Any(p =>
+                        p.TotalQuestions != refPaper.TotalQuestions ||
+                        Math.Abs(p.MaxMarks - refPaper.MaxMarks) > 0.01m);
+                    if (hasMismatch)
+                    {
+                        return BadRequest(new
+                        {
+                            success = false,
+                            message = "Selected papers have different Total Questions or Max Marks. Only papers with the same Total Questions and Max Marks can be allocated sections together."
+                        });
+                    }
+                }
+
+                if (sourcePaper != null && targetPapers.Any(tp =>
+                    tp.TotalQuestions != sourcePaper.TotalQuestions ||
+                    Math.Abs(tp.MaxMarks - sourcePaper.MaxMarks) > 0.01m))
+                {
+                    return BadRequest(new
+                    {
+                        success = false,
+                        message = "Source paper and target papers must have the same Total Questions and Max Marks."
+                    });
+                }
+
+                var targetPpQuery = _context.ProjectPapers
+                    .Where(pp => targetIds.Contains(pp.PaperId));
+                if (request.ProjectId.HasValue && request.ProjectId.Value > 0)
+                {
+                    targetPpQuery = targetPpQuery.Where(pp => pp.ProjectId == request.ProjectId.Value);
+                }
+                var targetPpIds = await targetPpQuery
+                    .Select(pp => pp.Id)
+                    .ToListAsync();
+
+                var (allowed, guardError) = await _sectionBatchGuardService.ValidateAndCleanupDraftMarkingsAsync(targetPpIds);
+                if (!allowed)
+                {
+                    return BadRequest(new { success = false, message = guardError });
+                }
+
                 int importedCount = 0;
 
                 foreach (var targetPaperId in request.TargetPaperIds)
@@ -1733,6 +1825,12 @@ namespace API.Controllers
                     }
 
                     var firstSecBatch = sourceSections.FirstOrDefault(s => s.BatchId > 0)?.BatchId;
+                    var targetPpUpdateQuery = _context.ProjectPapers.Where(pp => pp.PaperId == targetPaperId);
+                    if (request.ProjectId.HasValue && request.ProjectId.Value > 0)
+                    {
+                        targetPpUpdateQuery = targetPpUpdateQuery.Where(pp => pp.ProjectId == request.ProjectId.Value);
+                    }
+
                     if (firstSecBatch.HasValue && firstSecBatch.Value > 0)
                     {
                         await _context.Papers
@@ -1741,8 +1839,7 @@ namespace API.Controllers
                                 .SetProperty(p => p.BatchId, firstSecBatch.Value)
                                 .SetProperty(p => p.UpdatedAt, DateTime.UtcNow));
 
-                        await _context.ProjectPapers
-                            .Where(pp => pp.PaperId == targetPaperId)
+                        await targetPpUpdateQuery
                             .ExecuteUpdateAsync(setter => setter
                                 .SetProperty(p => p.BatchId, firstSecBatch.Value)
                                 .SetProperty(p => p.IsSectionConfigured, true)
@@ -1750,8 +1847,7 @@ namespace API.Controllers
                     }
                     else
                     {
-                        await _context.ProjectPapers
-                            .Where(pp => pp.PaperId == targetPaperId)
+                        await targetPpUpdateQuery
                             .ExecuteUpdateAsync(setter => setter
                                 .SetProperty(p => p.IsSectionConfigured, true)
                                 .SetProperty(p => p.UpdatedAt, DateTime.UtcNow));
@@ -1862,9 +1958,71 @@ namespace API.Controllers
                 if (!masters.Any())
                     return BadRequest(new { success = false, message = "No matching master sections found" });
 
+                int masterBatchId = masters.FirstOrDefault()?.BatchId ?? 1;
+                var distinctPaperIds = targetPaperIds.Distinct().ToList();
+
+                var targetPapers = await _context.Papers
+                    .Where(p => distinctPaperIds.Contains(p.PaperId))
+                    .ToListAsync();
+
+                if (targetPapers.Count > 1)
+                {
+                    var refPaper = targetPapers[0];
+                    bool hasPaperMismatch = targetPapers.Any(p =>
+                        p.TotalQuestions != refPaper.TotalQuestions ||
+                        Math.Abs(p.MaxMarks - refPaper.MaxMarks) > 0.01m);
+                    if (hasPaperMismatch)
+                    {
+                        return BadRequest(new
+                        {
+                            success = false,
+                            message = "Selected papers have different Total Questions or Max Marks. Only papers with the same Total Questions and Max Marks can be allocated sections together."
+                        });
+                    }
+                }
+
+                if (request.TargetPaperIds != null && request.TargetPaperIds.Any() && targetPapers.Any())
+                {
+                    var refPaper = targetPapers[0];
+                    int masterTotalQuestions = masters.Sum(m => m.TotalQuestions > 0 ? m.TotalQuestions : Math.Max(1, m.EndQuestion - m.StartQuestion + 1));
+                    decimal masterTotalMarks = masters.Sum(m => m.TotalMarks);
+
+                    if ((refPaper.TotalQuestions > 0 && masterTotalQuestions != refPaper.TotalQuestions) ||
+                        (refPaper.MaxMarks > 0 && Math.Abs(masterTotalMarks - refPaper.MaxMarks) > 0.01m))
+                    {
+                        return BadRequest(new
+                        {
+                            success = false,
+                            message = $"Selected master sections ({masterTotalQuestions} Qs, {masterTotalMarks} Marks) do not match the paper configuration ({refPaper.TotalQuestions} Qs, {refPaper.MaxMarks} Marks)."
+                        });
+                    }
+                }
+
+                var candidatePpsQuery = _context.ProjectPapers
+                    .Where(pp => distinctPaperIds.Contains(pp.PaperId));
+                if (request.ProjectId.HasValue && request.ProjectId.Value > 0)
+                {
+                    candidatePpsQuery = candidatePpsQuery.Where(pp => pp.ProjectId == request.ProjectId.Value);
+                }
+
+                var candidatePps = await candidatePpsQuery.ToListAsync();
+                var guardedPpIds = candidatePps
+                    .Where(pp => pp.BatchId != masterBatchId || pp.IsSectionConfigured || request.OverwriteExisting)
+                    .Select(pp => pp.Id)
+                    .ToList();
+
+                if (guardedPpIds.Any())
+                {
+                    var (allowed, guardError) = await _sectionBatchGuardService.ValidateAndCleanupDraftMarkingsAsync(guardedPpIds);
+                    if (!allowed)
+                    {
+                        return BadRequest(new { success = false, message = guardError });
+                    }
+                }
+
                 int importedCount = 0;
 
-                foreach (var paperId in targetPaperIds.Distinct())
+                foreach (var paperId in distinctPaperIds)
                 {
                     var paper = await _context.Papers.FindAsync(paperId);
                     if (paper == null) continue;
@@ -1945,8 +2103,6 @@ namespace API.Controllers
 
                         importedCount++;
                     }
-
-                    int masterBatchId = masters.FirstOrDefault()?.BatchId ?? 1;
 
                     // Update Paper BatchId
                     await _context.Papers
@@ -2087,6 +2243,36 @@ namespace API.Controllers
                 }
 
                 int targetBatchId = masterSections.FirstOrDefault()?.BatchId ?? (request.BatchIds?.FirstOrDefault() ?? 0);
+
+                var targetPpsQuery = _context.ProjectPapers.Where(pp => pp.PaperId == request.PaperId);
+                if (request.ProjectId.HasValue && request.ProjectId.Value > 0)
+                {
+                    targetPpsQuery = targetPpsQuery.Where(pp => pp.ProjectId == request.ProjectId.Value);
+                }
+
+                var targetPps = await targetPpsQuery.ToListAsync();
+                var changingPpIds = targetPps
+                    .Where(pp => targetBatchId > 0
+                        ? pp.BatchId != targetBatchId
+                        : (pp.IsSectionConfigured || pp.BatchId.HasValue))
+                    .Select(pp => pp.Id)
+                    .ToList();
+
+                if (changingPpIds.Any())
+                {
+                    var (allowed, guardError) = await _sectionBatchGuardService.ValidateAndCleanupDraftMarkingsAsync(changingPpIds);
+                    if (!allowed)
+                    {
+                        return BadRequest(new { success = false, message = guardError });
+                    }
+                }
+
+                var ppUpdateQuery = _context.ProjectPapers.Where(pp => pp.PaperId == request.PaperId);
+                if (request.ProjectId.HasValue && request.ProjectId.Value > 0)
+                {
+                    ppUpdateQuery = ppUpdateQuery.Where(pp => pp.ProjectId == request.ProjectId.Value);
+                }
+
                 if (targetBatchId > 0)
                 {
                     await _context.Papers
@@ -2095,8 +2281,7 @@ namespace API.Controllers
                             .SetProperty(p => p.BatchId, targetBatchId)
                             .SetProperty(p => p.UpdatedAt, DateTime.UtcNow));
 
-                    await _context.ProjectPapers
-                        .Where(pp => pp.PaperId == request.PaperId)
+                    await ppUpdateQuery
                         .ExecuteUpdateAsync(setter => setter
                             .SetProperty(p => p.BatchId, targetBatchId)
                             .SetProperty(p => p.IsSectionConfigured, true)
@@ -2110,8 +2295,7 @@ namespace API.Controllers
                             .SetProperty(p => p.BatchId, (int?)null)
                             .SetProperty(p => p.UpdatedAt, DateTime.UtcNow));
 
-                    await _context.ProjectPapers
-                        .Where(pp => pp.PaperId == request.PaperId)
+                    await ppUpdateQuery
                         .ExecuteUpdateAsync(setter => setter
                             .SetProperty(p => p.BatchId, (int?)null)
                             .SetProperty(p => p.IsSectionConfigured, false)
@@ -2129,6 +2313,7 @@ namespace API.Controllers
     public class SavePaperMasterSectionsRequest
     {
         public int PaperId { get; set; }
+        public int? ProjectId { get; set; }
         public List<int> MasterSectionIds { get; set; } = new List<int>();
         public List<int> BatchIds { get; set; } = new List<int>();
     }
@@ -2143,6 +2328,7 @@ namespace API.Controllers
     {
         public int SourcePaperId { get; set; }
         public List<int> TargetPaperIds { get; set; }
+        public int? ProjectId { get; set; }
     }
 
     public class ImportMasterSectionsRequest

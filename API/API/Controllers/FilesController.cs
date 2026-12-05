@@ -44,6 +44,10 @@ namespace API.Controllers
             }
 
             var cleanPath = filePath.TrimStart('/', '\\').Replace('\\', '/');
+            if (cleanPath.Contains(".."))
+            {
+                return BadRequest(new { success = false, message = "Invalid file path." });
+            }
             string relativePath = cleanPath;
             if (relativePath.StartsWith("osm/", StringComparison.OrdinalIgnoreCase))
             {
@@ -70,9 +74,14 @@ namespace API.Controllers
                 else if (userType == "examiner")
                 {
                     var hasAccess = await _context.Allocations
-                        .AnyAsync(a => a.ExaminerId == userId.Value && 
-                                       a.AssignmentStatus && 
-                                       a.Script.ProjectPaper.PaperId == paperId);
+                        .AnyAsync(a => a.ExaminerId == userId.Value &&
+                                       a.AssignmentStatus &&
+                                       a.Script.ProjectPaper.PaperId == paperId)
+                        || await _context.Markings
+                        .AnyAsync(m => m.ExaminerId == userId.Value &&
+                                       m.Script != null &&
+                                       m.Script.ProjectPaper != null &&
+                                       m.Script.ProjectPaper.PaperId == paperId);
 
                     if (!hasAccess)
                     {
@@ -81,18 +90,32 @@ namespace API.Controllers
                 }
             }
 
-            var basePath = _configuration["StorageSettings:BasePath"] 
-                ?? Path.Combine(Directory.GetCurrentDirectory(), "wwwroot", "storage");
+            var osRelativePath = relativePath.Replace('/', Path.DirectorySeparatorChar);
+            var candidatePaths = new List<string>();
 
-            var fullPath = Path.Combine(basePath, "OSM", relativePath);
-            if (!System.IO.File.Exists(fullPath))
+            var baseOsmPath = _configuration["StorageSettings:BaseOsmPath"];
+            if (!string.IsNullOrWhiteSpace(baseOsmPath))
             {
-                fullPath = Path.Combine(basePath, "osm", relativePath);
+                candidatePaths.Add(Path.Combine(baseOsmPath, osRelativePath));
+                candidatePaths.Add(Path.Combine(baseOsmPath, "OSM", osRelativePath));
             }
 
-            if (!System.IO.File.Exists(fullPath))
+            var configuredBasePath = _configuration["StorageSettings:BasePath"];
+            if (!string.IsNullOrWhiteSpace(configuredBasePath))
             {
-                return NotFound($"File not found at: {fullPath}");
+                candidatePaths.Add(Path.Combine(configuredBasePath, "OSM", osRelativePath));
+                candidatePaths.Add(Path.Combine(configuredBasePath, "osm", osRelativePath));
+            }
+
+            var fallbackStorage = Path.Combine(Directory.GetCurrentDirectory(), "wwwroot", "storage");
+            candidatePaths.Add(Path.Combine(fallbackStorage, "OSM", osRelativePath));
+            candidatePaths.Add(Path.Combine(fallbackStorage, "osm", osRelativePath));
+
+            var fullPath = candidatePaths.FirstOrDefault(System.IO.File.Exists);
+
+            if (string.IsNullOrEmpty(fullPath))
+            {
+                return NotFound(new { success = false, message = $"File not found for path: {relativePath}" });
             }
 
             var contentType = GetContentType(fullPath);

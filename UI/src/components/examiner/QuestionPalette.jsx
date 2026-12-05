@@ -1,5 +1,5 @@
 import React from "react";
-import { ChevronUp, ChevronDown, FileText, AlertCircle, AlertTriangle } from "lucide-react";
+import { ChevronUp, ChevronDown, FileText, AlertCircle, AlertTriangle, SkipForward, RotateCcw } from "lucide-react";
 import message from "../../services/messageService";
 
 export const QuestionItem = ({
@@ -65,10 +65,14 @@ export const QuestionItem = ({
           : isGroupDisabled
           ? "bg-gray-100 border-gray-200 text-gray-400 cursor-pointer opacity-60 shadow-none hover:bg-amber-50 hover:border-amber-300 hover:text-amber-800"
           : isSelected 
-          ? (hasMarks 
+          ? (isSkipped
+              ? "bg-orange-500 text-white border-orange-600 ring-2 ring-orange-300 font-bold z-10 scale-105 shadow-sm cursor-pointer"
+              : Number(m.marksAwarded) > 0
               ? "bg-green-700 text-white border-green-800 ring-2 ring-green-400 font-bold z-10 scale-105 shadow-sm cursor-pointer" 
               : "bg-red-700 text-white border-red-800 ring-2 ring-red-400 font-bold z-10 scale-105 shadow-sm cursor-pointer")
-          : (hasMarks
+          : isSkipped
+          ? "bg-orange-100/75 border-orange-300 text-orange-950 hover:bg-orange-100 font-semibold cursor-pointer"
+          : (Number(m.marksAwarded) > 0
               ? "bg-green-50 border-green-300 text-green-900 hover:bg-green-100 font-semibold cursor-pointer"
               : isSectionMaxMet
               ? "bg-gray-100 border-gray-300 text-gray-500 hover:bg-gray-200 font-normal opacity-75 cursor-pointer"
@@ -90,22 +94,6 @@ export const QuestionItem = ({
             } (Click to ${isCompleted ? 'edit/clear marks' : 'award marks'})`
       }
     >
-      {groupCode && (
-        <span 
-          className={`absolute -top-1 -right-1 text-[7.5px] font-extrabold px-1 py-0.2 rounded-full border shadow-xs leading-none z-10 ${
-            isGroupConflict
-              ? 'bg-amber-400 text-amber-950 border-amber-600'
-              : isGroupDisabled
-              ? 'bg-gray-200 text-gray-500 border-gray-300'
-              : isSelected
-              ? 'bg-white text-teal-800 border-teal-300'
-              : 'bg-amber-100 text-amber-800 border-amber-300'
-          }`}
-          title={`Optional Group ${groupCode}`}
-        >
-          {groupCode}
-        </span>
-      )}
       <span className="font-bold text-[11px] leading-tight">{displayQNo}</span>
       <span className={`text-[8.5px] font-bold leading-tight mt-0.5 ${
         isGroupConflict
@@ -113,8 +101,10 @@ export const QuestionItem = ({
           : isGroupDisabled 
           ? 'text-gray-400 font-normal' 
           : isSelected 
-          ? 'text-white' 
-          : (hasMarks ? 'text-green-800' : isSectionMaxMet ? 'text-gray-500' : 'text-red-700')
+          ? 'text-white'
+          : isSkipped
+          ? 'text-orange-700'
+          : (Number(m.marksAwarded) > 0 ? 'text-green-800' : isSectionMaxMet ? 'text-gray-500' : 'text-red-700')
       }`}>
         {isGroupConflict ? (
           <span className="inline-flex items-center gap-0.5">
@@ -228,8 +218,18 @@ export const QuestionPalette = ({
   getConflictingGroupQuestion,
   onToggleSection,
   onSelectQuestion,
-  onGroupSwitch
-}) => (
+  onGroupSwitch,
+  onSkipAllRemaining,
+  onClearAllSkipped
+}) => {
+  const allQuestions = sections.flatMap((sec) => sec.questions || []);
+  const unmarkedCount = allQuestions.filter((q) => {
+    const m = questionMarks[q.questionId];
+    return !m || (!m.isAttempted && !(Number(m.marksAwarded) > 0) && !m.isSkipped);
+  }).length;
+  const skippedCount = allQuestions.filter((q) => questionMarks[q.questionId]?.isSkipped).length;
+
+  return (
   <div className="bg-white rounded-lg border border-gray-200 flex flex-col overflow-hidden shadow-md flex-1 min-h-0">
     <div className="bg-gray-900 text-white px-3 py-2 flex justify-between items-center shrink-0">
       <div className="flex items-center gap-1.5">
@@ -241,6 +241,33 @@ export const QuestionPalette = ({
         <span className="text-[10px] font-medium uppercase text-gray-300">Active</span>
       </div>
     </div>
+
+    {!isEffectiveReadOnly && ((unmarkedCount > 0 && onSkipAllRemaining) || (skippedCount > 0 && onClearAllSkipped)) && (
+      <div className="px-2 py-1.5 bg-orange-50/90 border-b border-orange-200 shrink-0 flex flex-col gap-1">
+        {unmarkedCount > 0 && onSkipAllRemaining && (
+          <button
+            type="button"
+            onClick={onSkipAllRemaining}
+            className="w-full flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-md bg-orange-600 hover:bg-orange-700 text-white text-[10px] font-bold uppercase tracking-wide shadow-xs transition-colors cursor-pointer"
+            title="Mark all unmarked/unattempted questions as skipped (leaves no canvas annotation)"
+          >
+            <SkipForward size={12} />
+            <span>Skip Remaining ({unmarkedCount})</span>
+          </button>
+        )}
+        {skippedCount > 0 && onClearAllSkipped && (
+          <button
+            type="button"
+            onClick={onClearAllSkipped}
+            className="w-full flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-md bg-white hover:bg-red-50 text-red-700 border border-red-300 text-[10px] font-bold uppercase tracking-wide shadow-xs transition-colors cursor-pointer"
+            title="Remove skipped status from all skipped questions"
+          >
+            <RotateCcw size={12} />
+            <span>Clear Skipped ({skippedCount})</span>
+          </button>
+        )}
+      </div>
+    )}
     
     <div className="flex-1 overflow-y-auto p-2 bg-gray-50 space-y-2">
       {sections.length === 0 && (
@@ -267,5 +294,6 @@ export const QuestionPalette = ({
       ))}
     </div>
   </div>
-);
+  );
+};
 export default QuestionPalette;

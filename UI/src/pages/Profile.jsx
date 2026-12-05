@@ -93,7 +93,7 @@ export default function Profile() {
         setProfileData(fetchedUser);
         initEditForm(fetchedUser);
       } else {
-        const freshUser = await userService.getUserById(currentUser?.id || 0).catch(() => currentUser);
+        const freshUser = await userService.getMe({ hideErrorToast: true }).catch(() => currentUser);
         setProfileData(freshUser || currentUser);
         initEditForm(freshUser || currentUser);
       }

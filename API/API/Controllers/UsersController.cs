@@ -440,7 +440,10 @@ namespace API.Controllers
         [HttpGet("{id}")]
         public async Task<ActionResult<UserDto>> GetUserById(int id)
         {
-            if (!await HasPermissionAsync("READ_USER"))
+            var callerIdStr = User.FindFirst("id")?.Value;
+            bool isSelf = int.TryParse(callerIdStr, out int callerId) && callerId == id;
+
+            if (!isSelf && !await HasPermissionAsync("READ_USER"))
             {
                 return StatusCode(403, new { success = false, message = "You do not have permission to view user details." });
             }
@@ -522,10 +525,8 @@ namespace API.Controllers
 
                 // Mask PII if caller is not an admin, the coordinator of the same university, or the user themselves
                 var callerType = User.FindFirst("userType")?.Value?.ToLower();
-                var callerIdStr = User.FindFirst("id")?.Value;
-                int.TryParse(callerIdStr, out int callerId);
 
-                bool canViewFullPii = callerType == "admin" || callerId == id;
+                bool canViewFullPii = callerType == "admin" || isSelf;
                 if (!canViewFullPii && callerType == "coordinator")
                 {
                     var callerUser = await _context.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == callerId);

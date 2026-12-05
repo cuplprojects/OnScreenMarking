@@ -76,7 +76,7 @@ export default function CoordinatorDashboard() {
   }, []);
 
   useEffect(() => {
-    if (university && selectedSessionId) {
+    if (university) {
       fetchDynamicData();
     }
   }, [selectedSessionId, university]);
@@ -92,11 +92,6 @@ export default function CoordinatorDashboard() {
       const sessionsRes = await apiCall('/session?pageSize=0');
       const sessionsData = sessionsRes.items || [];
       setSessions(sessionsData);
-
-      if (!selectedSessionId && sessionsData.length > 0) {
-        const active = sessionsData.find(s => s.isActive) || sessionsData[0];
-        setSelectedSessionId(active.sessionId.toString());
-      }
     } catch (err) {
       console.error('Failed to fetch base data:', err);
       setError(err.message || 'Failed to load university data');

@@ -22,9 +22,16 @@ namespace API.Middleware
                 headers.Append("X-Content-Type-Options", "nosniff");
             }
 
-            if (!headers.ContainsKey("X-Frame-Options"))
+            var path = context.Request.Path.Value ?? string.Empty;
+            var isOsmFileRequest = path.StartsWith("/osm", System.StringComparison.OrdinalIgnoreCase);
+
+            if (!isOsmFileRequest && !headers.ContainsKey("X-Frame-Options"))
             {
                 headers.Append("X-Frame-Options", "SAMEORIGIN");
+            }
+            else if (isOsmFileRequest && !headers.ContainsKey("Content-Security-Policy"))
+            {
+                headers.Append("Content-Security-Policy", "frame-ancestors 'self' http://localhost:* http://127.0.0.1:*");
             }
 
             if (!headers.ContainsKey("X-XSS-Protection"))

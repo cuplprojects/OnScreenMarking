@@ -225,6 +225,7 @@ namespace API.Controllers
                 }
 
                 var existingMarking = await _context.Markings
+                    .AsTracking()
                     .Include(m => m.Script)
                         .ThenInclude(s => s.ProjectPaper).ThenInclude(pp => pp.Paper)
                     .FirstOrDefaultAsync(m => m.Id == id);
@@ -307,6 +308,7 @@ namespace API.Controllers
                 try
                 {
                     var marking = await _context.Markings
+                        .AsTracking()
                         .Include(m => m.QuestionMarks)
                         .Include(m => m.Script)
                             .ThenInclude(s => s.ProjectPaper).ThenInclude(pp => pp.Paper)
@@ -531,6 +533,7 @@ namespace API.Controllers
                 }
 
                 var marking = await _context.Markings
+                    .AsTracking()
                     .Include(m => m.Script)
                         .ThenInclude(s => s.ProjectPaper)
                             .ThenInclude(pp => pp.Paper)
@@ -901,6 +904,7 @@ namespace API.Controllers
                 }
 
                 var marking = await _context.Markings
+                    .AsTracking()
                     .Include(m => m.Script)
                         .ThenInclude(s => s.ProjectPaper).ThenInclude(pp => pp.Paper)
                     .FirstOrDefaultAsync(m => m.Id == markingId);
@@ -1089,7 +1093,6 @@ namespace API.Controllers
                 marking.Percentage = Math.Round((totalMarks / maxMarks) * 100, 2, MidpointRounding.AwayFromZero);
                 marking.UpdatedAt = DateTime.UtcNow;
 
-                _context.Markings.Update(marking);
                 await _context.SaveChangesAsync();
 
                 return Ok(new { success = true, message = "Question marks saved successfully", totalMarks = totalMarks });

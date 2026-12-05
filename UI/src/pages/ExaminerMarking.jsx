@@ -16,6 +16,8 @@ import {
   Barcode,
   Check,
   Lock,
+  Shield,
+  ClipboardList,
   AlertTriangle,
   Clock
 } from "lucide-react";
@@ -486,9 +488,9 @@ const ExaminerMarking = () => {
         setIsLandmarkerLoaded(true);
 
         let profileImageBase64 = user?.profileImage;
-        if (!profileImageBase64 && examinerId) {
+        if (profileImageBase64 === undefined && examinerId) {
           try {
-            const fetchedUser = await userService.getUserById(examinerId);
+            const fetchedUser = await userService.getMe({ hideErrorToast: true });
             if (fetchedUser && fetchedUser.profileImage) {
               profileImageBase64 = fetchedUser.profileImage;
             }
@@ -927,9 +929,13 @@ const ExaminerMarking = () => {
       
       // Reset marks for all questions to recalculate from annotations
       Object.keys(updated).forEach(id => {
-        updated[id].marksAwarded = 0;
-        updated[id].isAttempted = false;
-        updated[id].isSkipped = false;
+        updated[id] = {
+          ...updated[id],
+          marksAwarded: 0,
+          isAttempted: false,
+          // Preserve skipped status since skipped questions do not render canvas annotations
+          isSkipped: Boolean(prev[id]?.isSkipped),
+        };
       });
 
       // Sum marks from annotations for each question
@@ -955,18 +961,20 @@ const ExaminerMarking = () => {
                   ? section.maxQuestionsToAttempt
                   : 1;
 
-                const attemptedInGroup = grpQuestions.filter(sq => 
-                  String(sq.questionId) !== String(q.questionId) &&
-                  ((Number(updated[sq.questionId]?.marksAwarded) > 0) || updated[sq.questionId]?.isAttempted) &&
-                  !updated[sq.questionId]?.isSkipped
-                );
+                const qNo = String(q.questionNo || '').trim().toUpperCase();
+                const attemptedInGroup = grpQuestions.filter(sq => {
+                  const sqNo = String(sq.questionNo || '').trim().toUpperCase();
+                  if (sqNo === qNo) return false;
+                  return ((Number(updated[sq.questionId]?.marksAwarded) > 0) || updated[sq.questionId]?.isAttempted) &&
+                         !updated[sq.questionId]?.isSkipped;
+                });
 
-                const distinctAttemptedInGroup = new Set(attemptedInGroup.map(sq => sq.part ? `${sq.questionNo}_${sq.part}` : String(sq.questionNo)));
+                const distinctAttemptedInGroup = new Set(attemptedInGroup.map(sq => String(sq.questionNo || '').trim().toUpperCase()));
 
                 if (distinctAttemptedInGroup.size >= maxAllowedInGroup) {
                   const conflicting = attemptedInGroup[0];
-                  const qLabel = q.part ? `${q.questionNo} (${q.part})` : q.questionNo;
-                  const cLabel = conflicting?.part ? `${conflicting.questionNo} (${conflicting.part})` : conflicting?.questionNo;
+                  const qLabel = q.part && q.part !== 'Part' ? `${q.questionNo} (${q.part})` : q.questionNo;
+                  const cLabel = conflicting?.part && conflicting?.part !== 'Part' ? `${conflicting.questionNo} (${conflicting.part})` : conflicting?.questionNo;
                   setError(`Cannot award marks to Question ${qLabel}: Maximum attempt limit (${maxAllowedInGroup}) for Group '${grp}' already reached.`);
                   setTimeout(() => setError(''), 4000);
                   return;
@@ -997,6 +1005,7 @@ const ExaminerMarking = () => {
 
               updated[q.questionId].marksAwarded = anno.marks;
               updated[q.questionId].isAttempted = true;
+              updated[q.questionId].isSkipped = false;
               
               // Cap at max marks for this specific question/sub-part
               if (updated[q.questionId].marksAwarded > q.marks) {
@@ -1102,16 +1111,18 @@ const ExaminerMarking = () => {
       : 1;
 
     const currentMarks = marksState || questionMarks;
+    const targetQNo = String(targetQ.questionNo || '').trim().toUpperCase();
 
     const attemptedInGroup = grpQuestions.filter(sq => {
-      if (String(sq.questionId) === String(targetQ.questionId)) return false;
+      const sqNo = String(sq.questionNo || '').trim().toUpperCase();
+      if (sqNo === targetQNo) return false;
       const sm = currentMarks[sq.questionId];
       return ((Number(sm?.marksAwarded) > 0) || sm?.isAttempted) && !sm?.isSkipped;
     });
 
-    const distinctAttemptedQKeys = new Set(attemptedInGroup.map(sq => sq.part ? `${sq.questionNo}_${sq.part}` : String(sq.questionNo)));
+    const distinctAttemptedQNos = new Set(attemptedInGroup.map(sq => String(sq.questionNo || '').trim().toUpperCase()));
 
-    if (distinctAttemptedQKeys.size >= maxAllowedInGroup) {
+    if (distinctAttemptedQNos.size >= maxAllowedInGroup) {
       return attemptedInGroup[0];
     }
     return null;
@@ -1163,24 +1174,35 @@ const ExaminerMarking = () => {
     return !getQuestionBlockedReason(target, marksState);
   };
 
-  const handleConfirmGroupSwitch = (targetQ, conflictingQ) => {
-    // 1. Clear marks for conflicting question from questionMarks state
+  const handleConfirmGroupSwitch = (targetQ, conflictingQ, conflictingParts = null) => {
+    const sec = sections.find(s => (s.id !== undefined && targetQ.sectionId !== undefined && String(s.id) === String(targetQ.sectionId)) || s.questions?.some(sq => String(sq.questionId) === String(targetQ.questionId)));
+    const conflictingQNo = String(conflictingQ.questionNo || '').trim().toUpperCase();
+    const partsToClear = conflictingParts || (sec?.questions || []).filter(sq => 
+      String(sq.questionNo || '').trim().toUpperCase() === conflictingQNo
+    );
+    const resolvedParts = partsToClear.length > 0 ? partsToClear : [conflictingQ];
+
+    // 1. Clear marks for all conflicting question parts from questionMarks state
     setQuestionMarks(prev => {
-      const updated = {
-        ...prev,
-        [conflictingQ.questionId]: {
-          ...prev[conflictingQ.questionId],
-          marksAwarded: 0,
-          isAttempted: false,
-          isSkipped: false
+      const updated = { ...prev };
+      resolvedParts.forEach(part => {
+        if (updated[part.questionId]) {
+          updated[part.questionId] = {
+            ...updated[part.questionId],
+            marksAwarded: 0,
+            isAttempted: false,
+            isSkipped: false
+          };
         }
-      };
+      });
       calculateTotal(updated);
       return updated;
     });
 
-    // 2. Remove conflicting question annotation from annotator canvas and storage
-    annotatorRef.current?.clearQuestionMarks?.(conflictingQ);
+    // 2. Remove annotations for all conflicting question parts
+    resolvedParts.forEach(part => {
+      annotatorRef.current?.clearQuestionMarks?.(part);
+    });
 
     // 3. Select target question
     setSelectedQuestion(targetQ.questionId);
@@ -1190,9 +1212,24 @@ const ExaminerMarking = () => {
       annotatorRef.current?.openMarkModalForQuestion?.(targetQ);
     }, 120);
 
-    const cLabel = conflictingQ.part ? `${conflictingQ.questionNo}${conflictingQ.part}` : conflictingQ.questionNo;
-    const tLabel = targetQ.part ? `${targetQ.questionNo}${targetQ.part}` : targetQ.questionNo;
+    const cParts = resolvedParts.filter(p => p.part && p.part !== 'Part').map(p => p.part);
+    const cLabel = cParts.length > 0 ? `${conflictingQ.questionNo} (${cParts.join(', ')})` : conflictingQ.questionNo;
+    const tLabel = targetQ.part && targetQ.part !== 'Part' ? `${targetQ.questionNo} (${targetQ.part})` : targetQ.questionNo;
     message.success(`Cleared marks from Question ${cLabel}. Now evaluating Question ${tLabel}.`);
+  };
+
+  const handleOpenGroupSwitch = (modalInfo) => {
+    if (!modalInfo) return;
+    const { targetQuestion, conflictingQuestion } = modalInfo;
+    const sec = sections.find(s => (s.id !== undefined && targetQuestion?.sectionId !== undefined && String(s.id) === String(targetQuestion.sectionId)) || s.questions?.some(sq => String(sq.questionId) === String(targetQuestion?.questionId)));
+    const conflictingQNo = String(conflictingQuestion?.questionNo || '').trim().toUpperCase();
+    const conflictingParts = (sec?.questions || []).filter(sq => 
+      String(sq.questionNo || '').trim().toUpperCase() === conflictingQNo
+    );
+    setGroupSwitchModal({
+      ...modalInfo,
+      conflictingParts: conflictingParts.length > 0 ? conflictingParts : [conflictingQuestion]
+    });
   };
 
   const calculateTotal = (marks) => {
@@ -1253,18 +1290,20 @@ const ExaminerMarking = () => {
         ? section.maxQuestionsToAttempt
         : 1;
 
-      const attemptedInGroup = grpQuestions.filter(sq => 
-        String(sq.questionId) !== String(question.questionId) &&
-        ((Number(questionMarks[sq.questionId]?.marksAwarded) > 0) || questionMarks[sq.questionId]?.isAttempted) &&
-        !questionMarks[sq.questionId]?.isSkipped
-      );
+      const qNo = String(question.questionNo || '').trim().toUpperCase();
+      const attemptedInGroup = grpQuestions.filter(sq => {
+        const sqNo = String(sq.questionNo || '').trim().toUpperCase();
+        if (sqNo === qNo) return false;
+        return ((Number(questionMarks[sq.questionId]?.marksAwarded) > 0) || questionMarks[sq.questionId]?.isAttempted) &&
+               !questionMarks[sq.questionId]?.isSkipped;
+      });
 
-      const distinctAttemptedInGroup = new Set(attemptedInGroup.map(sq => sq.part ? `${sq.questionNo}_${sq.part}` : String(sq.questionNo)));
+      const distinctAttemptedInGroup = new Set(attemptedInGroup.map(sq => String(sq.questionNo || '').trim().toUpperCase()));
 
       if (distinctAttemptedInGroup.size >= maxAllowedInGroup) {
         const conflicting = attemptedInGroup[0];
-        const qLabel = question.part ? `${question.questionNo} (${question.part})` : question.questionNo;
-        const cLabel = conflicting?.part ? `${conflicting.questionNo} (${conflicting.part})` : conflicting?.questionNo;
+        const qLabel = question.part && question.part !== 'Part' ? `${question.questionNo} (${question.part})` : question.questionNo;
+        const cLabel = conflicting?.part && conflicting?.part !== 'Part' ? `${conflicting.questionNo} (${conflicting.part})` : conflicting?.questionNo;
         setError(`Cannot award marks to Question ${qLabel}: Maximum attempt limit (${maxAllowedInGroup}) for Group '${grp}' already reached.`);
         setTimeout(() => setError(''), 4000);
         return;
@@ -1350,6 +1389,99 @@ const ExaminerMarking = () => {
       calculateTotal(updated);
       return updated;
     });
+  };
+
+  const handleSetQuestionSkipped = (target, skipped) => {
+    const q = findQuestion(target);
+    if (!q) return;
+    setQuestionMarks((prev) => {
+      const current = prev[q.questionId] || {};
+      const updated = {
+        ...prev,
+        [q.questionId]: {
+          ...current,
+          marksAwarded: skipped ? 0 : (current.marksAwarded || 0),
+          isAttempted: skipped ? false : Boolean(current.isAttempted),
+          isSkipped: Boolean(skipped),
+        },
+      };
+      calculateTotal(updated);
+      return updated;
+    });
+  };
+
+  const handleSkipAllRemaining = () => {
+    if (isEffectiveReadOnly) return;
+
+    const remainingCount = sections
+      .flatMap((sec) => sec.questions || [])
+      .filter((q) => {
+        const cur = questionMarks[q.questionId];
+        return !cur || (!cur.isAttempted && !(Number(cur.marksAwarded) > 0) && !cur.isSkipped);
+      }).length;
+
+    if (remainingCount === 0) {
+      message.info("All questions are already attempted or skipped.");
+      return;
+    }
+
+    setQuestionMarks((prev) => {
+      const updated = { ...prev };
+      sections.forEach((sec) => {
+        (sec.questions || []).forEach((q) => {
+          const cur = updated[q.questionId];
+          const isAlreadyHandled =
+            cur && (cur.isAttempted || Number(cur.marksAwarded) > 0 || cur.isSkipped);
+          if (!isAlreadyHandled) {
+            updated[q.questionId] = {
+              ...(cur || { questionId: q.questionId, maxMarks: q.marks }),
+              marksAwarded: 0,
+              isAttempted: false,
+              isSkipped: true,
+              remarks: cur?.remarks || "",
+            };
+          }
+        });
+      });
+      calculateTotal(updated);
+      return updated;
+    });
+
+    message.success(`Marked ${remainingCount} remaining question${remainingCount === 1 ? '' : 's'} as skipped.`);
+  };
+
+  const handleClearAllSkipped = () => {
+    if (isEffectiveReadOnly) return;
+
+    const skippedCount = sections
+      .flatMap((sec) => sec.questions || [])
+      .filter((q) => questionMarks[q.questionId]?.isSkipped).length;
+
+    if (skippedCount === 0) {
+      message.info("No skipped questions to clear.");
+      return;
+    }
+
+    setQuestionMarks((prev) => {
+      const updated = { ...prev };
+      sections.forEach((sec) => {
+        (sec.questions || []).forEach((q) => {
+          const cur = updated[q.questionId];
+          if (cur?.isSkipped) {
+            updated[q.questionId] = {
+              ...cur,
+              marksAwarded: 0,
+              isAttempted: false,
+              isSkipped: false,
+            };
+          }
+        });
+      });
+      calculateTotal(updated);
+      return updated;
+    });
+
+    message.success(`Removed ${skippedCount} question${skippedCount === 1 ? '' : 's'} from skipped.`);
   };
 
   const handleNextQuestion = (justMarkedAnno = null) => {
@@ -1745,7 +1877,7 @@ const ExaminerMarking = () => {
       {isAdmin && (
         <div className="bg-amber-50 border-b border-amber-200 px-4 py-2 flex items-center justify-between text-amber-900 text-xs font-semibold z-10 shadow-sm">
           <div className="flex items-center gap-2">
-            <span className="text-base">🛡️</span>
+            <Shield size={15} className="text-amber-700 shrink-0" />
             <span><strong>Admin Inspection View:</strong> You have read-only access to view this script and evaluation marks. Marking updates and modifications are restricted.</span>
           </div>
           <span className="text-[10px] uppercase font-bold tracking-wider px-2 py-0.5 rounded bg-amber-200 text-amber-900 border border-amber-300">Read-Only</span>
@@ -1754,7 +1886,7 @@ const ExaminerMarking = () => {
       {isCoordinator && (
         <div className="bg-blue-50 border-b border-blue-200 px-4 py-2 flex items-center justify-between text-blue-900 text-xs font-semibold z-10 shadow-sm">
           <div className="flex items-center gap-2">
-            <span className="text-base">📋</span>
+            <ClipboardList size={15} className="text-blue-700 shrink-0" />
             <span><strong>Coordinator View:</strong> You have read-only access to inspect this script. Only the allocated examiner may allot or update marks.</span>
           </div>
           <span className="text-[10px] uppercase font-bold tracking-wider px-2 py-0.5 rounded bg-blue-200 text-blue-900 border border-blue-300">Read-Only</span>
@@ -1763,7 +1895,7 @@ const ExaminerMarking = () => {
       {!isAdmin && !isCoordinator && isMarkingSubmitted && (
         <div className="bg-emerald-50 border-b border-emerald-200 px-4 py-2 flex items-center justify-between text-emerald-900 text-xs font-semibold z-10 shadow-sm">
           <div className="flex items-center gap-2">
-            <span className="text-base">🔒</span>
+            <Lock size={15} className="text-emerald-700 shrink-0" />
             <span><strong>Submitted Evaluation:</strong> This script marking has been submitted and locked. Marks are displayed in read-only mode.</span>
           </div>
           <span className="text-[10px] uppercase font-bold tracking-wider px-2 py-0.5 rounded bg-emerald-200 text-emerald-900 border border-emerald-300">Submitted</span>
@@ -1785,6 +1917,7 @@ const ExaminerMarking = () => {
         <section className="flex-1 relative bg-white rounded-lg shadow-md border border-gray-200 overflow-hidden flex flex-col min-w-0 transition-all">
           <PDFAnnotator 
             ref={annotatorRef}
+            examinerId={examinerId}
             onAnnotationsChange={handleAnnotationsChange}
             currentQuestion={selectedQuestion ? findQuestionById(selectedQuestion) : null}
             currentQuestionId={selectedQuestion ? (() => {
@@ -1802,6 +1935,7 @@ const ExaminerMarking = () => {
             canAttemptQuestion={canAttemptQuestion}
             getQuestionBlockedReason={getQuestionBlockedReason}
             questionMarks={questionMarks}
+            onSetQuestionSkipped={handleSetQuestionSkipped}
             onToggleQp={() => {
               if (!effectiveQpPdfUrl) {
                 message.info("Question paper PDF is not available for this paper.");
@@ -1839,7 +1973,9 @@ const ExaminerMarking = () => {
                 annotatorRef.current?.openMarkModalForQuestion?.(q);
               }
             }}
-            onGroupSwitch={(modalInfo) => setGroupSwitchModal(modalInfo)}
+            onGroupSwitch={handleOpenGroupSwitch}
+            onSkipAllRemaining={handleSkipAllRemaining}
+            onClearAllSkipped={handleClearAllSkipped}
           />
 
           <RemarksSection

@@ -135,10 +135,10 @@ export const sectionService = {
   },
 
   // Save paper master sections
-  savePaperMasterSections: async (paperId, masterSectionIds) => {
+  savePaperMasterSections: async (paperId, masterSectionIds, projectId = null) => {
     return apiCall('/section/paper-masters', {
       method: 'POST',
-      body: JSON.stringify({ paperId, masterSectionIds }),
+      body: JSON.stringify({ paperId, projectId, masterSectionIds }),
     });
   },
 
