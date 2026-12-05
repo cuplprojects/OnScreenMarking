@@ -1089,7 +1089,7 @@ namespace API.Controllers
                 // Use the first master's BatchId as the canonical batch for this paper.
                 int batchId = masters.First().BatchId;
 
-                if (projectPaper.BatchId != batchId || (request.OverwriteExisting && projectPaper.IsSectionConfigured))
+                if (projectPaper.BatchId != batchId || projectPaper.IsSectionConfigured || request.OverwriteExisting)
                 {
                     var (allowed, guardError) = await _sectionBatchGuardService.ValidateAndCleanupDraftMarkingsAsync(new[] { projectPaper.Id });
                     if (!allowed)
@@ -1165,7 +1165,7 @@ namespace API.Controllers
                 if (!masterSections.Any())
                     return BadRequest(new { success = false, message = "Master paper has no sections to import" });
 
-                if (request.OverwriteExisting && projectPaper.IsSectionConfigured)
+                if (projectPaper.IsSectionConfigured || request.OverwriteExisting)
                 {
                     var (allowed, guardError) = await _sectionBatchGuardService.ValidateAndCleanupDraftMarkingsAsync(new[] { projectPaper.Id });
                     if (!allowed)

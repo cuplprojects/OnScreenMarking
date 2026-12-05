@@ -585,6 +585,23 @@ namespace API.Controllers
                     ? await _context.QuestionMasters.Where(qm => paperBatchIds.Contains(qm.BatchId)).ToListAsync()
                     : new List<QuestionMaster>();
 
+                var relevantPpIds = paginatedPapers
+                    .Select(p => projectId.HasValue
+                        ? p.ProjectPapers.FirstOrDefault(pp => pp.ProjectId == projectId.Value)?.Id
+                        : p.ProjectPapers.FirstOrDefault()?.Id)
+                    .Where(id => id.HasValue)
+                    .Select(id => id!.Value)
+                    .Distinct()
+                    .ToList();
+
+                var evalCountByPpId = relevantPpIds.Any()
+                    ? await _context.Markings
+                        .Where(m => m.Script != null && relevantPpIds.Contains(m.Script.ProjectPaperId) && m.Status == MarkingStatus.submitted)
+                        .GroupBy(m => m.Script!.ProjectPaperId)
+                        .Select(g => new { PpId = g.Key, Count = g.Count() })
+                        .ToDictionaryAsync(x => x.PpId, x => x.Count)
+                    : new Dictionary<int, int>();
+
                 // Map to DTOs
                 var paperDtos = paginatedPapers.Select(p =>
                 {
@@ -606,6 +623,7 @@ namespace API.Controllers
 
                     int examCount = activeExaminers.Count;
                     var examNames = activeExaminers.Select(pe => pe.Examiner.Name).Distinct().ToList();
+                    int evalCount = (relevantPp != null && evalCountByPpId.TryGetValue(relevantPp.Id, out var c)) ? c : 0;
 
                     return new PaperDto
                     {
@@ -623,6 +641,7 @@ namespace API.Controllers
                         BatchId = p.BatchId ?? relevantPp?.BatchId,
                         CatchNo = relevantPp?.CatchNo ?? "",
                         QuestionPaperPdfUrl = relevantPp?.QuestionPaperPdfUrl ?? "",
+                        EvaluatedCopiesCount = evalCount,
                         SubjectIds = p.SubjectPapers
                             .Select(sp => sp.SubjectId)
                             .ToList(),
@@ -1392,9 +1411,15 @@ namespace API.Controllers
                 if (paper == null)
                     return NotFound(new { success = false, message = "Paper not found" });
 
-                var basePath = _configuration["StorageSettings:BasePath"];
                 var projFolder = (projectId.HasValue && projectId.Value > 0) ? projectId.Value.ToString() : "master";
-                var targetFolder = Path.Combine(basePath, "OSM", projFolder, paper.PaperId.ToString(), "questionpaperpdf");
+                var baseOsmPath = _configuration["StorageSettings:BaseOsmPath"];
+                var basePath = _configuration["StorageSettings:BasePath"];
+                var osmRoot = !string.IsNullOrWhiteSpace(baseOsmPath)
+                    ? baseOsmPath
+                    : !string.IsNullOrWhiteSpace(basePath)
+                    ? Path.Combine(basePath, "OSM")
+                    : Path.Combine(Directory.GetCurrentDirectory(), "wwwroot", "storage", "OSM");
+                var targetFolder = Path.Combine(osmRoot, projFolder, paper.PaperId.ToString(), "questionpaperpdf");
                 if (!Directory.Exists(targetFolder))
                 {
                     Directory.CreateDirectory(targetFolder);

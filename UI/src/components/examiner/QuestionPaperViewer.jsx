@@ -1,5 +1,5 @@
-import React from "react";
-import { FileText, ChevronLeft } from "lucide-react";
+import React, { useEffect, useState } from "react";
+import { FileText, ChevronLeft, AlertCircle } from "lucide-react";
 
 /**
  * Validates and sanitizes the Question Paper PDF URL.
@@ -47,6 +47,63 @@ export const QuestionPaperViewer = ({
   onDragStart
 }) => {
   const safeUrl = sanitizeIframeUrl(effectiveQpPdfUrl);
+  const [blobUrl, setBlobUrl] = useState("");
+  const [loading, setLoading] = useState(false);
+  const [loadError, setLoadError] = useState("");
+
+  useEffect(() => {
+    if (!safeUrl || isQpCollapsed) {
+      return;
+    }
+
+    let isCancelled = false;
+    let createdObjectUrl = "";
+
+    const loadPdf = async () => {
+      setLoading(true);
+      setLoadError("");
+      try {
+        const token = typeof window !== "undefined"
+          ? (localStorage.getItem("token") || sessionStorage.getItem("token"))
+          : null;
+        const response = await fetch(safeUrl, {
+          credentials: "include",
+          headers: token ? { Authorization: `Bearer ${token}`, "X-Session-Id": token } : {}
+        });
+
+        if (!response.ok) {
+          throw new Error(`Unable to load Question Paper (${response.status})`);
+        }
+
+        const pdfBlob = await response.blob();
+        createdObjectUrl = URL.createObjectURL(pdfBlob);
+        if (!isCancelled) {
+          setBlobUrl(createdObjectUrl);
+        } else {
+          URL.revokeObjectURL(createdObjectUrl);
+        }
+      } catch (err) {
+        if (!isCancelled) {
+          setBlobUrl("");
+          setLoadError(err?.message || "Failed to load Question Paper PDF");
+        }
+      } finally {
+        if (!isCancelled) {
+          setLoading(false);
+        }
+      }
+    };
+
+    loadPdf();
+
+    return () => {
+      isCancelled = true;
+      if (createdObjectUrl) {
+        URL.revokeObjectURL(createdObjectUrl);
+      }
+    };
+  }, [safeUrl, isQpCollapsed]);
+
   if (!safeUrl || isQpCollapsed) return null;
 
   return (
@@ -70,13 +127,24 @@ export const QuestionPaperViewer = ({
             <span className="hidden sm:inline">Collapse</span>
           </button>
         </div>
-        <div className="flex-1 bg-gray-100">
-          <iframe 
-            src={safeUrl}
-            className="w-full h-full border-0"
-            title="Question Paper"
-            sandbox="allow-scripts allow-same-origin allow-forms"
-          />
+        <div className="flex-1 bg-gray-100 relative">
+          {loading ? (
+            <div className="h-full flex flex-col items-center justify-center text-gray-500 text-xs gap-2 p-4">
+              <div className="w-7 h-7 rounded-full border-2 border-teal-200 border-t-teal-600 animate-spin" />
+              <span>Loading Question Paper...</span>
+            </div>
+          ) : loadError ? (
+            <div className="h-full flex flex-col items-center justify-center text-center text-red-600 text-xs gap-2 p-4">
+              <AlertCircle size={22} className="text-red-500" />
+              <span className="font-semibold">{loadError}</span>
+            </div>
+          ) : blobUrl ? (
+            <iframe 
+              src={blobUrl}
+              className="w-full h-full border-0"
+              title="Question Paper"
+            />
+          ) : null}
         </div>
       </section>
 

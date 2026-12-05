@@ -1691,8 +1691,43 @@ namespace API.Controllers
                     return BadRequest(new { success = false, message = "Source paper has no sections to import" });
 
                 var targetIds = request.TargetPaperIds.Where(id => id != request.SourcePaperId).Distinct().ToList();
-                var targetPpIds = await _context.ProjectPapers
-                    .Where(pp => targetIds.Contains(pp.PaperId))
+                var sourcePaper = await _context.Papers.FirstOrDefaultAsync(p => p.PaperId == request.SourcePaperId);
+                var targetPapers = await _context.Papers.Where(p => targetIds.Contains(p.PaperId)).ToListAsync();
+
+                if (targetPapers.Count > 1)
+                {
+                    var refPaper = targetPapers[0];
+                    bool hasMismatch = targetPapers.Any(p =>
+                        p.TotalQuestions != refPaper.TotalQuestions ||
+                        Math.Abs(p.MaxMarks - refPaper.MaxMarks) > 0.01m);
+                    if (hasMismatch)
+                    {
+                        return BadRequest(new
+                        {
+                            success = false,
+                            message = "Selected papers have different Total Questions or Max Marks. Only papers with the same Total Questions and Max Marks can be allocated sections together."
+                        });
+                    }
+                }
+
+                if (sourcePaper != null && targetPapers.Any(tp =>
+                    tp.TotalQuestions != sourcePaper.TotalQuestions ||
+                    Math.Abs(tp.MaxMarks - sourcePaper.MaxMarks) > 0.01m))
+                {
+                    return BadRequest(new
+                    {
+                        success = false,
+                        message = "Source paper and target papers must have the same Total Questions and Max Marks."
+                    });
+                }
+
+                var targetPpQuery = _context.ProjectPapers
+                    .Where(pp => targetIds.Contains(pp.PaperId));
+                if (request.ProjectId.HasValue && request.ProjectId.Value > 0)
+                {
+                    targetPpQuery = targetPpQuery.Where(pp => pp.ProjectId == request.ProjectId.Value);
+                }
+                var targetPpIds = await targetPpQuery
                     .Select(pp => pp.Id)
                     .ToListAsync();
 
@@ -1790,6 +1825,12 @@ namespace API.Controllers
                     }
 
                     var firstSecBatch = sourceSections.FirstOrDefault(s => s.BatchId > 0)?.BatchId;
+                    var targetPpUpdateQuery = _context.ProjectPapers.Where(pp => pp.PaperId == targetPaperId);
+                    if (request.ProjectId.HasValue && request.ProjectId.Value > 0)
+                    {
+                        targetPpUpdateQuery = targetPpUpdateQuery.Where(pp => pp.ProjectId == request.ProjectId.Value);
+                    }
+
                     if (firstSecBatch.HasValue && firstSecBatch.Value > 0)
                     {
                         await _context.Papers
@@ -1798,8 +1839,7 @@ namespace API.Controllers
                                 .SetProperty(p => p.BatchId, firstSecBatch.Value)
                                 .SetProperty(p => p.UpdatedAt, DateTime.UtcNow));
 
-                        await _context.ProjectPapers
-                            .Where(pp => pp.PaperId == targetPaperId)
+                        await targetPpUpdateQuery
                             .ExecuteUpdateAsync(setter => setter
                                 .SetProperty(p => p.BatchId, firstSecBatch.Value)
                                 .SetProperty(p => p.IsSectionConfigured, true)
@@ -1807,8 +1847,7 @@ namespace API.Controllers
                     }
                     else
                     {
-                        await _context.ProjectPapers
-                            .Where(pp => pp.PaperId == targetPaperId)
+                        await targetPpUpdateQuery
                             .ExecuteUpdateAsync(setter => setter
                                 .SetProperty(p => p.IsSectionConfigured, true)
                                 .SetProperty(p => p.UpdatedAt, DateTime.UtcNow));
@@ -1922,6 +1961,43 @@ namespace API.Controllers
                 int masterBatchId = masters.FirstOrDefault()?.BatchId ?? 1;
                 var distinctPaperIds = targetPaperIds.Distinct().ToList();
 
+                var targetPapers = await _context.Papers
+                    .Where(p => distinctPaperIds.Contains(p.PaperId))
+                    .ToListAsync();
+
+                if (targetPapers.Count > 1)
+                {
+                    var refPaper = targetPapers[0];
+                    bool hasPaperMismatch = targetPapers.Any(p =>
+                        p.TotalQuestions != refPaper.TotalQuestions ||
+                        Math.Abs(p.MaxMarks - refPaper.MaxMarks) > 0.01m);
+                    if (hasPaperMismatch)
+                    {
+                        return BadRequest(new
+                        {
+                            success = false,
+                            message = "Selected papers have different Total Questions or Max Marks. Only papers with the same Total Questions and Max Marks can be allocated sections together."
+                        });
+                    }
+                }
+
+                if (request.TargetPaperIds != null && request.TargetPaperIds.Any() && targetPapers.Any())
+                {
+                    var refPaper = targetPapers[0];
+                    int masterTotalQuestions = masters.Sum(m => m.TotalQuestions > 0 ? m.TotalQuestions : Math.Max(1, m.EndQuestion - m.StartQuestion + 1));
+                    decimal masterTotalMarks = masters.Sum(m => m.TotalMarks);
+
+                    if ((refPaper.TotalQuestions > 0 && masterTotalQuestions != refPaper.TotalQuestions) ||
+                        (refPaper.MaxMarks > 0 && Math.Abs(masterTotalMarks - refPaper.MaxMarks) > 0.01m))
+                    {
+                        return BadRequest(new
+                        {
+                            success = false,
+                            message = $"Selected master sections ({masterTotalQuestions} Qs, {masterTotalMarks} Marks) do not match the paper configuration ({refPaper.TotalQuestions} Qs, {refPaper.MaxMarks} Marks)."
+                        });
+                    }
+                }
+
                 var candidatePpsQuery = _context.ProjectPapers
                     .Where(pp => distinctPaperIds.Contains(pp.PaperId));
                 if (request.ProjectId.HasValue && request.ProjectId.Value > 0)
@@ -1931,7 +2007,7 @@ namespace API.Controllers
 
                 var candidatePps = await candidatePpsQuery.ToListAsync();
                 var guardedPpIds = candidatePps
-                    .Where(pp => pp.BatchId != masterBatchId || (request.OverwriteExisting && pp.IsSectionConfigured))
+                    .Where(pp => pp.BatchId != masterBatchId || pp.IsSectionConfigured || request.OverwriteExisting)
                     .Select(pp => pp.Id)
                     .ToList();
 
@@ -2252,6 +2328,7 @@ namespace API.Controllers
     {
         public int SourcePaperId { get; set; }
         public List<int> TargetPaperIds { get; set; }
+        public int? ProjectId { get; set; }
     }
 
     public class ImportMasterSectionsRequest

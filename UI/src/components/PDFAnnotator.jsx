@@ -1,5 +1,5 @@
 import { useState, useRef, useEffect, forwardRef, useImperativeHandle } from 'react';
-import { RotateCcw, Copy, Type, ZoomIn, ZoomOut, Check, X, Undo, Move, Trash2, FileText, ChevronLeft, ChevronRight, ChevronDown, ChevronUp, Edit3, Pencil, Minus, Plus, AlertTriangle } from 'lucide-react';
+import { RotateCcw, Copy, Type, ZoomIn, ZoomOut, Check, X, Undo, Move, Trash2, FileText, ChevronLeft, ChevronRight, ChevronDown, ChevronUp, Edit3, Pencil, Minus, Plus, AlertTriangle, Bold, Italic } from 'lucide-react';
 import * as pdfjsLib from 'pdfjs-dist';
 import pdfjsWorker from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import message from '../services/messageService';
@@ -7,7 +7,7 @@ import message from '../services/messageService';
 // Set up PDF.js worker
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfjsWorker;
 
-const PDFAnnotator = forwardRef(({ onAnnotationsChange, currentQuestion, currentQuestionId, onNextQuestion, onSelectQuestion, maxMarks, sections = [], pdfUrl, scriptId, readOnly, showAnnotationTools = true, onToggleQp, isQpOpen, onTotalPagesChange, canAttemptQuestion, getQuestionBlockedReason, questionMarks = {}, onSetQuestionSkipped }, ref) => {
+const PDFAnnotator = forwardRef(({ onAnnotationsChange, currentQuestion, currentQuestionId, onNextQuestion, onSelectQuestion, maxMarks, sections = [], pdfUrl, scriptId, examinerId, readOnly, showAnnotationTools = true, onToggleQp, isQpOpen, onTotalPagesChange, canAttemptQuestion, getQuestionBlockedReason, questionMarks = {}, onSetQuestionSkipped }, ref) => {
   const canvasRef = useRef(null);
   const canvasContainerRef = useRef(null);
   const panStateRef = useRef({ isPanning: false, startX: 0, startY: 0, scrollLeft: 0, scrollTop: 0 });
@@ -17,6 +17,9 @@ const PDFAnnotator = forwardRef(({ onAnnotationsChange, currentQuestion, current
   const [tool, setTool] = useState(null);
   const [color, setColor] = useState('#FF0000');
   const [lineWidth, setLineWidth] = useState(2);
+  const [annoSize, setAnnoSize] = useState(18);
+  const [annoBold, setAnnoBold] = useState(false);
+  const [annoItalic, setAnnoItalic] = useState(false);
   const [selectedText, setSelectedText] = useState('');
   const canvasContextRef = useRef(null);
   const [imageSource, setImageSource] = useState(null);
@@ -39,15 +42,63 @@ const PDFAnnotator = forwardRef(({ onAnnotationsChange, currentQuestion, current
   const [pageLoading, setPageLoading] = useState(false);
   const [pdfError, setPdfError] = useState(null);
   const [isToolbarOpen, setIsToolbarOpen] = useState(true);
+
+  const resolvedExaminerKey = (() => {
+    if (examinerId) return String(examinerId);
+    try {
+      const storedUser = localStorage.getItem('user');
+      if (storedUser) {
+        const parsed = JSON.parse(storedUser);
+        if (parsed?.id) return String(parsed.id);
+      }
+    } catch { }
+    return 'default';
+  })();
+  const pageFilterStorageKey = `osm_page_bubble_filter_${resolvedExaminerKey}`;
+  const [pageBubbleFilter, setPageBubbleFilter] = useState(() => {
+    try {
+      const saved = localStorage.getItem(`osm_page_bubble_filter_${resolvedExaminerKey}`);
+      return saved === 'annotated' || saved === 'unannotated' ? saved : 'all';
+    } catch {
+      return 'all';
+    }
+  });
+
+  useEffect(() => {
+    try {
+      const saved = localStorage.getItem(pageFilterStorageKey);
+      if (saved === 'annotated' || saved === 'unannotated' || saved === 'all') {
+        setPageBubbleFilter(saved);
+      }
+    } catch { }
+  }, [pageFilterStorageKey]);
+
+  const handleChangePageBubbleFilter = (nextFilter) => {
+    setPageBubbleFilter(nextFilter);
+    try {
+      localStorage.setItem(pageFilterStorageKey, nextFilter);
+    } catch { }
+  };
   const pdfDocRef = useRef(null);
   const pdfPagesRef = useRef([]);
   const renderingPagesRef = useRef(new Set());
+  const pageBubbleStripRef = useRef(null);
+
+  useEffect(() => {
+    const strip = pageBubbleStripRef.current;
+    if (!strip) return;
+    const activeBtn = strip.querySelector(`[data-page-bubble="${currentPage}"]`);
+    if (activeBtn && typeof activeBtn.scrollIntoView === 'function') {
+      activeBtn.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'center' });
+    }
+  }, [currentPage, pdfPages.length]);
 
   // Blank-page and skipped-question helpers
   const isPageMarkedBlank = (pageIndex, annos = annotations) =>
     annos.some(anno => anno.type === 'blank_page' && (anno.page ?? 0) === pageIndex);
 
   const isCurrentPageBlank = isPageMarkedBlank(currentPage);
+  const isFirstPage = currentPage === 0;
 
   // Notify parent of total pages
   useEffect(() => {
@@ -56,21 +107,31 @@ const PDFAnnotator = forwardRef(({ onAnnotationsChange, currentQuestion, current
     }
   }, [pdfPages.length, onTotalPagesChange]);
 
-  // Clean up drag and selection state when leaving move tool
+  // Clean up drag state when switching to a drawing tool
   useEffect(() => {
-    if (tool !== 'move') {
+    if (tool && tool !== 'move') {
       setIsDragging(false);
       setDraggedItem(null);
+    }
+    if (tool === 'pen') {
       setSelectedAnno(null);
     }
   }, [tool]);
 
-  // Clear active drawing tools when viewing a page marked as blank
+  // Clear active tools & selection on first page (cover sheet) or blank pages
   useEffect(() => {
-    if (isCurrentPageBlank && tool && tool !== 'move') {
+    if (isFirstPage) {
+      if (tool) setTool(null);
+      setSelectedAnno(null);
+      setIsDragging(false);
+      setDraggedItem(null);
+      setIsDrawing(false);
+      setCurrentPath([]);
+      setShowTextInput(false);
+    } else if (isCurrentPageBlank && tool && tool !== 'move') {
       setTool(null);
     }
-  }, [isCurrentPageBlank, tool]);
+  }, [isFirstPage, isCurrentPageBlank, tool]);
 
   // Expose PDF generation and uploading to the parent component
   // Helper function to check if a position overlaps with existing annotations
@@ -260,6 +321,11 @@ const PDFAnnotator = forwardRef(({ onAnnotationsChange, currentQuestion, current
         return;
       }
 
+      if (isFirstPage && !isExistingSkipped) {
+        message.warning("Annotations are disabled on the first page (cover sheet). Please move to Page 2 or later before marking.");
+        return;
+      }
+
       if (isPageMarkedBlank(currentPage) && !isExistingSkipped) {
         message.warning("This page is marked as Blank. Switch to another page or remove the Blank mark before marking.");
         return;
@@ -276,6 +342,9 @@ const PDFAnnotator = forwardRef(({ onAnnotationsChange, currentQuestion, current
         y,
         color: '#00AA00',
         lineWidth: 2,
+        size: annoSize,
+        bold: annoBold,
+        italic: annoItalic,
         questionId: qLabel,
         questionMasterId: qMasterId,
         questionNo: qNo,
@@ -697,15 +766,27 @@ const PDFAnnotator = forwardRef(({ onAnnotationsChange, currentQuestion, current
       drawAnnotation(context, anno);
     });
 
-    // Highlight selected annotation when in move tool
-    if (selectedAnno && tool === 'move' && (selectedAnno.page === undefined || selectedAnno.page === currentPage)) {
+    // Highlight selected annotation
+    if (selectedAnno && (selectedAnno.page === undefined || selectedAnno.page === currentPage)) {
+      context.save();
       context.strokeStyle = '#3b82f6';
       context.lineWidth = 1.5 * zoom;
       context.setLineDash([5 * zoom, 5 * zoom]);
       const px = selectedAnno.x !== undefined ? selectedAnno.x * zoom : (selectedAnno.points?.[0]?.x * zoom);
       const py = selectedAnno.y !== undefined ? selectedAnno.y * zoom : (selectedAnno.points?.[0]?.y * zoom);
-      context.strokeRect(px - 15 * zoom, py - 15 * zoom, 30 * zoom, 30 * zoom);
+      if (selectedAnno.type === 'text') {
+        const tSize = (selectedAnno.fontSize || selectedAnno.size || 16) * zoom;
+        const tBold = selectedAnno.bold !== undefined ? selectedAnno.bold : true;
+        const tItalic = Boolean(selectedAnno.italic);
+        context.font = `${tItalic ? 'italic ' : ''}${tBold ? 'bold ' : ''}${tSize}px Arial`;
+        const measuredW = Math.max(40 * zoom, context.measureText(selectedAnno.text || '').width);
+        context.strokeRect(px - 6 * zoom, py - tSize, measuredW + 12 * zoom, tSize + 10 * zoom);
+      } else {
+        const halfBox = Math.max(15, selectedAnno.size ? selectedAnno.size * 1.55 : (selectedAnno.lineWidth || 2) * 10 + 4) * zoom;
+        context.strokeRect(px - halfBox, py - halfBox, halfBox * 2, halfBox * 2);
+      }
       context.setLineDash([]);
+      context.restore();
     }
 
     // Draw current path if drawing
@@ -714,7 +795,9 @@ const PDFAnnotator = forwardRef(({ onAnnotationsChange, currentQuestion, current
         type: 'pen',
         points: currentPath,
         color: color,
-        lineWidth: lineWidth
+        lineWidth: lineWidth,
+        bold: annoBold,
+        italic: annoItalic
       });
     }
 
@@ -827,23 +910,53 @@ const PDFAnnotator = forwardRef(({ onAnnotationsChange, currentQuestion, current
 
   const drawAnnotation = (ctx, anno, drawZoom = zoom) => {
     if (!anno || anno.isSkipped) return;
+    const baseLineWidth = anno.lineWidth || 2;
+    const effectiveLineWidth = anno.bold ? Math.max(baseLineWidth * 1.75, baseLineWidth + 1.5) : baseLineWidth;
+    const symbolSize = (anno.size ? anno.size * 1.35 : baseLineWidth * 10) * drawZoom;
+
     ctx.strokeStyle = anno.color;
     ctx.fillStyle = anno.color;
-    ctx.lineWidth = anno.lineWidth * drawZoom;
+    ctx.lineWidth = effectiveLineWidth * drawZoom;
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
  
     switch (anno.type) {
       case 'tick':
-        drawTick(ctx, anno.x * drawZoom, anno.y * drawZoom, (anno.lineWidth * 10) * drawZoom);
+        ctx.save();
+        if (anno.italic) {
+          const cx = anno.x * drawZoom;
+          const cy = anno.y * drawZoom;
+          ctx.translate(cx, cy);
+          ctx.transform(1, 0, -0.25, 1, 0, 0);
+          ctx.translate(-cx, -cy);
+        }
+        drawTick(ctx, anno.x * drawZoom, anno.y * drawZoom, symbolSize);
+        ctx.restore();
         break;
       case 'cross':
-        drawCross(ctx, anno.x * drawZoom, anno.y * drawZoom, (anno.lineWidth * 10) * drawZoom);
+        ctx.save();
+        if (anno.italic) {
+          const cx = anno.x * drawZoom;
+          const cy = anno.y * drawZoom;
+          ctx.translate(cx, cy);
+          ctx.transform(1, 0, -0.25, 1, 0, 0);
+          ctx.translate(-cx, -cy);
+        }
+        drawCross(ctx, anno.x * drawZoom, anno.y * drawZoom, symbolSize);
+        ctx.restore();
         break;
-      case 'text':
-        ctx.font = `bold ${16 * drawZoom}px Arial`;
+      case 'text': {
+        ctx.save();
+        const fontSize = (anno.fontSize || anno.size || 16) * drawZoom;
+        const isTextBold = anno.bold !== undefined ? anno.bold : true;
+        const isTextItalic = Boolean(anno.italic);
+        ctx.font = `${isTextItalic ? 'italic ' : ''}${isTextBold ? 'bold ' : ''}${fontSize}px Arial`;
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'alphabetic';
         ctx.fillText(anno.text, anno.x * drawZoom, anno.y * drawZoom);
+        ctx.restore();
         break;
+      }
       case 'blank_page':
         ctx.strokeStyle = '#FF0000';
         ctx.lineWidth = 4 * drawZoom;
@@ -858,6 +971,14 @@ const PDFAnnotator = forwardRef(({ onAnnotationsChange, currentQuestion, current
         break;
       case 'pen': {
         if (!anno.points || anno.points.length < 2) break;
+        ctx.save();
+        if (anno.italic) {
+          const cx = anno.points[0].x * drawZoom;
+          const cy = anno.points[0].y * drawZoom;
+          ctx.translate(cx, cy);
+          ctx.transform(1, 0, -0.22, 1, 0, 0);
+          ctx.translate(-cx, -cy);
+        }
         ctx.beginPath();
         ctx.moveTo(anno.points[0].x * drawZoom, anno.points[0].y * drawZoom);
         // Smooth bezier curve through points
@@ -875,6 +996,7 @@ const PDFAnnotator = forwardRef(({ onAnnotationsChange, currentQuestion, current
         const last = anno.points[anno.points.length - 1];
         ctx.lineTo(last.x * drawZoom, last.y * drawZoom);
         ctx.stroke();
+        ctx.restore();
         break;
       }
     }
@@ -883,16 +1005,20 @@ const PDFAnnotator = forwardRef(({ onAnnotationsChange, currentQuestion, current
     if (anno.questionId && (anno.marks !== undefined || anno.isSkipped)) {
       ctx.save();
 
-      // --- Fixed screen-pixel constants (NOT scaled by drawZoom) ---
-      const FONT_SIZE = 11;          // px — readable but compact
-      const PILL_PAD_X = 6;          // horizontal padding inside pill
-      const PILL_PAD_Y = 4;          // vertical padding
-      const BADGE_R = 9;             // circle badge radius px
-      const BADGE_GAP = 4;           // gap between badge and pill text
-      const CORNER_R = 4;            // pill corner radius
-      const BORDER_W = 1.5;
+      // Scale pill proportionally with annotation size, bold, and italic
+      const pillScale = anno.size ? anno.size / 18 : 1;
+      const FONT_SIZE = Math.max(8, Math.round(11 * pillScale));
+      const PILL_PAD_X = Math.max(4, Math.round(6 * pillScale));
+      const PILL_PAD_Y = Math.max(2, Math.round(4 * pillScale));
+      const BADGE_R = Math.max(6, Math.round(9 * pillScale));
+      const BADGE_GAP = Math.max(3, Math.round(4 * pillScale));
+      const CORNER_R = Math.max(3, Math.round(4 * pillScale));
+      const isPillBold = anno.bold !== undefined ? Boolean(anno.bold) : true;
+      const isPillItalic = Boolean(anno.italic);
+      const BORDER_W = (isPillBold ? 2.2 : 1.3) * Math.max(0.85, pillScale * 0.9);
+      const fontPrefix = `${isPillItalic ? 'italic ' : ''}${isPillBold ? 'bold ' : ''}`;
 
-      ctx.font = `bold ${FONT_SIZE}px Arial`;
+      ctx.font = `${fontPrefix}${FONT_SIZE}px Arial`;
       ctx.textBaseline = 'middle';
 
       const isCorrect = anno.marks > 0;
@@ -922,10 +1048,10 @@ const PDFAnnotator = forwardRef(({ onAnnotationsChange, currentQuestion, current
       const totalW = BADGE_R * 2 + BADGE_GAP + textW + PILL_PAD_X * 2;
       const totalH = Math.max(BADGE_R * 2, FONT_SIZE) + PILL_PAD_Y * 2;
 
-      // RIGHT-ALIGNED: pill right edge anchors at px, pill grows leftward
-      const pillRight = px + 4;
+      // RIGHT-ALIGNED: pill right edge anchors at px, pill grows leftward above the symbol
+      const pillRight = px + Math.max(4, Math.round(4 * pillScale));
       const pillLeft  = pillRight - totalW;
-      const pillTop   = py - totalH - 6;  // always above the symbol
+      const pillTop   = py - symbolSize - totalH - 4;
       const pillCenterY = pillTop + totalH / 2;
 
       // Pill background
@@ -957,14 +1083,14 @@ const PDFAnnotator = forwardRef(({ onAnnotationsChange, currentQuestion, current
       ctx.fillStyle = themeColor;
       ctx.fill();
 
-      ctx.font = `bold ${FONT_SIZE - 2}px Arial`;
+      ctx.font = `${fontPrefix}${Math.max(7, FONT_SIZE - 2)}px Arial`;
       ctx.fillStyle = '#FFFFFF';
       ctx.textAlign = 'center';
       ctx.fillText(isSkipped ? 'S' : String(anno.marks ?? ''), badgeCX, pillCenterY);
 
       // Label text (right of badge)
       const textX = badgeCX + BADGE_R + BADGE_GAP;
-      ctx.font = `bold ${FONT_SIZE}px Arial`;
+      ctx.font = `${fontPrefix}${FONT_SIZE}px Arial`;
       ctx.fillStyle = themeColor;
       ctx.textAlign = 'left';
       ctx.fillText(label, textX, pillCenterY);
@@ -991,6 +1117,64 @@ const PDFAnnotator = forwardRef(({ onAnnotationsChange, currentQuestion, current
   };
 
 
+  const findAnnotationAtPoint = (x, y, screenX, screenY) => {
+    return [...annotations].reverse().find(anno => {
+      if (anno.page !== undefined && anno.page !== currentPage) return false;
+      if (anno.x !== undefined) {
+        if (anno.type === 'text') {
+          const textSize = anno.fontSize || anno.size || 16;
+          const estW = Math.max(40, (anno.text?.length || 1) * textSize * 0.65);
+          if (x >= anno.x - 12 && x <= anno.x + estW + 12 && y >= anno.y - textSize - 10 && y <= anno.y + 12) {
+            return true;
+          }
+        }
+        const hitRadius = Math.max(30, (anno.size || 20) * 1.6);
+        const dist = Math.sqrt(Math.pow(anno.x - x, 2) + Math.pow(anno.y - y, 2));
+        if (dist < hitRadius) return true;
+
+        if (anno.questionId && (anno.marks !== undefined || anno.isSkipped)) {
+          const pillScale = anno.size ? anno.size / 18 : 1;
+          const FONT_SIZE = Math.max(8, Math.round(11 * pillScale));
+          const PILL_PAD_X = Math.max(4, Math.round(6 * pillScale));
+          const PILL_PAD_Y = Math.max(2, Math.round(4 * pillScale));
+          const BADGE_R = Math.max(6, Math.round(9 * pillScale));
+          const BADGE_GAP = Math.max(3, Math.round(4 * pillScale));
+          const estimatedTextW = Math.round(150 * pillScale);
+          const totalW = BADGE_R * 2 + BADGE_GAP + estimatedTextW + PILL_PAD_X * 2;
+          const totalH = Math.max(BADGE_R * 2, FONT_SIZE) + PILL_PAD_Y * 2;
+
+          const baseLw = anno.lineWidth || 2;
+          const symSz = (anno.size ? anno.size * 1.35 : baseLw * 10) * zoom;
+          const px = anno.x * zoom;
+          const py = anno.y * zoom;
+          const pillRight = px + Math.max(4, Math.round(4 * pillScale));
+          const pillLeft  = pillRight - totalW;
+          const pillTop   = py - symSz - totalH - 4;
+          const pillBot   = pillTop + totalH;
+
+          return screenX >= pillLeft - 4 && screenX <= pillRight + 4 &&
+                 screenY >= pillTop - 4  && screenY <= pillBot  + 4;
+        }
+        return false;
+      }
+      if (anno.points) {
+        return anno.points.some(p => Math.sqrt(Math.pow(p.x - x, 2) + Math.pow(p.y - y, 2)) < 20);
+      }
+      return false;
+    });
+  };
+
+  const selectExistingAnnotation = (item) => {
+    setSelectedAnno(item);
+    if (item && item.type !== 'blank_page') {
+      setAnnoSize(item.fontSize || item.size || (item.type === 'text' ? 16 : 18));
+      setAnnoBold(item.bold !== undefined ? Boolean(item.bold) : (item.type === 'text'));
+      setAnnoItalic(Boolean(item.italic));
+      if (item.color) setColor(item.color);
+      if (item.lineWidth) setLineWidth(item.lineWidth);
+    }
+  };
+
   const startDrawing = (e) => {
     if (!canvasRef.current || readOnly) return;
     if (e.button !== 0) return; // Ignore right-clicks and middle-clicks
@@ -998,51 +1182,31 @@ const PDFAnnotator = forwardRef(({ onAnnotationsChange, currentQuestion, current
     const rect = canvasRef.current.getBoundingClientRect();
     const x = (e.clientX - rect.left) / zoom;
     const y = (e.clientY - rect.top) / zoom;
+    const screenX = e.clientX - rect.left;
+    const screenY = e.clientY - rect.top;
 
-    if (tool === 'move') {
-      // Screen-pixel click position (for fixed-pixel pill hit testing)
-      const screenX = e.clientX - rect.left;
-      const screenY = e.clientY - rect.top;
+    // Disable all annotations, selection, and drawing on Page 1 (cover sheet); allow panning
+    if (isFirstPage) {
+      const container = canvasContainerRef.current;
+      if (container) {
+        panStateRef.current = {
+          isPanning: true,
+          startX: e.clientX,
+          startY: e.clientY,
+          scrollLeft: container.scrollLeft,
+          scrollTop: container.scrollTop
+        };
+      }
+      return;
+    }
 
-      // Find item to drag
-      const item = [...annotations].reverse().find(anno => {
-        if (anno.page !== undefined && anno.page !== currentPage) return false;
-        if (anno.x !== undefined) {
-          // 1. Standard radius hit around the symbol itself
-          const dist = Math.sqrt(Math.pow(anno.x - x, 2) + Math.pow(anno.y - y, 2));
-          if (dist < 30) return true;
-
-          // 2. Also hit-test the pill label (fixed screen pixels, extends LEFT of annotation)
-          if (anno.questionId && (anno.marks !== undefined || anno.isSkipped)) {
-            // Mirror the constants from drawAnnotation
-            const FONT_SIZE = 11, PILL_PAD_X = 6, PILL_PAD_Y = 4, BADGE_R = 9, BADGE_GAP = 4;
-            // Estimate pill width (text ~10px/char for bold 11px, label avg ~15 chars)
-            const estimatedTextW = 150;
-            const totalW = BADGE_R * 2 + BADGE_GAP + estimatedTextW + PILL_PAD_X * 2;
-            const totalH = Math.max(BADGE_R * 2, FONT_SIZE) + PILL_PAD_Y * 2;
-
-            const px = anno.x * zoom;
-            const py = anno.y * zoom;
-            const pillRight = px + 4;
-            const pillLeft  = pillRight - totalW;
-            const pillTop   = py - totalH - 6;
-            const pillBot   = pillTop + totalH;
-
-            return screenX >= pillLeft - 4 && screenX <= pillRight + 4 &&
-                   screenY >= pillTop - 4  && screenY <= pillBot  + 4;
-          }
-          return false;
-        }
-        if (anno.points) {
-          return anno.points.some(p => Math.sqrt(Math.pow(p.x - x, 2) + Math.pow(p.y - y, 2)) < 20);
-        }
-        return false;
-      });
+    if (tool === 'move' || !tool) {
+      const item = findAnnotationAtPoint(x, y, screenX, screenY);
 
       if (item) {
         setIsDragging(true);
         setDraggedItem({ ...item, originalIndex: annotations.indexOf(item), offsetX: (item.x || item.points?.[0]?.x) - x, offsetY: (item.y || item.points?.[0]?.y) - y });
-        setSelectedAnno(item);
+        selectExistingAnnotation(item);
       } else {
         setSelectedAnno(null);
         // Pan the canvas
@@ -1080,15 +1244,25 @@ const PDFAnnotator = forwardRef(({ onAnnotationsChange, currentQuestion, current
       return;
     }
 
-    // Direct Tick and Cross tools: DO NOT attach question no or section with them!
+    // Direct Tick and Cross tools: select if clicking directly on an existing annotation, otherwise place & select new one
     if (tool === 'tick' || tool === 'cross') {
-      // Snap X to right edge with enough room for badge+label growing leftward
       const snapX = (canvasSize.width || 800) - 50;
+      const existingAtClick =
+        findAnnotationAtPoint(x, y, screenX, screenY) ||
+        findAnnotationAtPoint(snapX, y, snapX * zoom, screenY);
+      if (existingAtClick && existingAtClick.type !== 'blank_page') {
+        selectExistingAnnotation(existingAtClick);
+        return;
+      }
+
       const directAnno = {
         type: tool,
         x: snapX, y,
         color: tool === 'tick' ? '#00AA00' : '#FF0000',
         lineWidth: 3,
+        size: annoSize,
+        bold: annoBold,
+        italic: annoItalic,
         page: currentPage,
         id: Date.now()
       };
@@ -1096,6 +1270,7 @@ const PDFAnnotator = forwardRef(({ onAnnotationsChange, currentQuestion, current
       setAnnotations(updated);
       saveAnnotationsToStorage(updated);
       onAnnotationsChange?.(updated);
+      selectExistingAnnotation(directAnno);
       return;
     }
 
@@ -1161,6 +1336,8 @@ const PDFAnnotator = forwardRef(({ onAnnotationsChange, currentQuestion, current
         points: currentPath,
         color,
         lineWidth,
+        bold: annoBold,
+        italic: annoItalic,
         page: currentPage,
         id: Date.now()
       };
@@ -1183,6 +1360,10 @@ const PDFAnnotator = forwardRef(({ onAnnotationsChange, currentQuestion, current
     e.preventDefault();
     e.stopPropagation();
     if (!canvasRef.current || readOnly) return;
+    if (isFirstPage) {
+      message.warning("Annotations and marking are disabled on the first page (cover sheet). Please move to Page 2 or later.");
+      return;
+    }
     if (isCurrentPageBlank) {
       message.warning("This page is marked as Blank. Remove the Blank Page mark before adding annotations or marks.");
       return;
@@ -1274,6 +1455,9 @@ const PDFAnnotator = forwardRef(({ onAnnotationsChange, currentQuestion, current
       x, y,
       color: '#00AA00',
       lineWidth: 2,
+      size: annoSize,
+      bold: annoBold,
+      italic: annoItalic,
       questionId: qLabel,
       questionMasterId: qMasterId,
       questionNo: qNo,
@@ -1388,6 +1572,10 @@ const PDFAnnotator = forwardRef(({ onAnnotationsChange, currentQuestion, current
         handleConfirmSkip();
         return;
       }
+      if ((pendingAnno.page ?? currentPage) === 0) {
+        message.warning("Annotations and marking are disabled on the first page (cover sheet). Switch to Page 2 or later.");
+        return;
+      }
       if (isPageMarkedBlank(pendingAnno.page ?? currentPage)) {
         message.warning("This page is marked as Blank. Switch to another page or remove the Blank mark before awarding marks.");
         return;
@@ -1446,6 +1634,10 @@ const PDFAnnotator = forwardRef(({ onAnnotationsChange, currentQuestion, current
       onAnnotationsChange?.(latestAnnos);
       onSetQuestionSkipped?.(currentQ || target, true);
     } else if (markInput !== '' && !isNaN(parseFloat(markInput))) {
+      if ((pendingAnno.page ?? currentPage) === 0) {
+        message.warning("Annotations and marking are disabled on the first page (cover sheet). Switch to Page 2 or later.");
+        return;
+      }
       if (isPageMarkedBlank(pendingAnno.page ?? currentPage)) {
         message.warning("This page is marked as Blank. Switch to another page or remove the Blank mark before awarding marks.");
         return;
@@ -1571,6 +1763,9 @@ const PDFAnnotator = forwardRef(({ onAnnotationsChange, currentQuestion, current
           x, y,
           color: '#00AA00',
           lineWidth: 2,
+          size: annoSize,
+          bold: annoBold,
+          italic: annoItalic,
           questionId: nextQLabel,
           questionMasterId: nextQMasterId,
           questionNo: nextQNo,
@@ -1603,8 +1798,29 @@ const PDFAnnotator = forwardRef(({ onAnnotationsChange, currentQuestion, current
     setSelectedAnno(null);
   };
 
+  const applyAnnotationStyle = (patch) => {
+    if (patch.size !== undefined) setAnnoSize(patch.size);
+    if (patch.bold !== undefined) setAnnoBold(patch.bold);
+    if (patch.italic !== undefined) setAnnoItalic(patch.italic);
+    if (patch.color !== undefined) setColor(patch.color);
+    if (patch.lineWidth !== undefined) setLineWidth(patch.lineWidth);
+
+    if (selectedAnno && selectedAnno.type !== 'blank_page') {
+      const updatedPatch = { ...patch };
+      if (selectedAnno.type === 'text' && patch.size !== undefined) {
+        updatedPatch.fontSize = patch.size;
+      }
+      const nextSelected = { ...selectedAnno, ...updatedPatch };
+      const updated = annotations.map(a => (a.id === selectedAnno.id ? nextSelected : a));
+      setSelectedAnno(nextSelected);
+      setAnnotations(updated);
+      saveAnnotationsToStorage(updated);
+      onAnnotationsChange?.(updated);
+    }
+  };
+
   const addTextAnnotation = () => {
-    if (!textInput.trim() || isCurrentPageBlank) return;
+    if (!textInput.trim() || isCurrentPageBlank || isFirstPage) return;
     
     const newAnno = {
       type: 'text',
@@ -1613,6 +1829,10 @@ const PDFAnnotator = forwardRef(({ onAnnotationsChange, currentQuestion, current
       y: textPosition.y,
       color,
       lineWidth,
+      size: annoSize,
+      fontSize: annoSize,
+      bold: annoBold,
+      italic: annoItalic,
       page: currentPage,
       id: Date.now()
     };
@@ -1621,6 +1841,7 @@ const PDFAnnotator = forwardRef(({ onAnnotationsChange, currentQuestion, current
     setAnnotations(updated);
     saveAnnotationsToStorage(updated);
     onAnnotationsChange?.(updated);
+    selectExistingAnnotation(newAnno);
     
     setTextInput('');
     setShowTextInput(false);
@@ -1640,13 +1861,13 @@ const PDFAnnotator = forwardRef(({ onAnnotationsChange, currentQuestion, current
     }
   };
 
-  const isToolDisabled = readOnly || isCurrentPageBlank;
+  const isToolDisabled = readOnly || isCurrentPageBlank || isFirstPage;
 
   return (
     <div className="h-full flex flex-col overflow-hidden relative">
       {/* Top minimal status bar */}
-      <div className="bg-white px-3 py-1.5 border-b border-gray-200 flex justify-between items-center text-xs shrink-0 shadow-sm z-10">
-        <div className="flex gap-2 items-center">
+      <div className="bg-white px-3 py-1.5 border-b border-gray-200 flex justify-between items-center gap-2 text-xs shrink-0 shadow-sm z-10">
+        <div className="flex gap-2 items-center shrink-0">
           {showAnnotationTools && (
             <button
               onClick={() => setIsToolbarOpen(!isToolbarOpen)}
@@ -1691,10 +1912,134 @@ const PDFAnnotator = forwardRef(({ onAnnotationsChange, currentQuestion, current
               return currentQuestionId ? (String(currentQuestionId).startsWith('Q') ? currentQuestionId : `Q${currentQuestionId}`) : "—";
             })()}
           </span>
+          {!readOnly && isFirstPage && (
+            <span className="hidden lg:inline-flex items-center gap-1 text-[10px] font-bold text-amber-800 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded whitespace-nowrap">
+              Cover Page
+            </span>
+          )}
         </div>
 
+        {/* All-Pages Annotation Preview Strip (Center Scrollable Bubbles + Filter Config) */}
+        {pdfPages.length > 0 && (() => {
+          const annotatedPagesCount = pdfPages.reduce((acc, _, idx) => {
+            if (idx === 0) return acc;
+            const hasAnno = annotations.some(a => (a.page ?? 0) === idx);
+            return acc + (hasAnno ? 1 : 0);
+          }, 0);
+          const evaluatablePagesCount = Math.max(0, pdfPages.length - 1);
+
+          const filteredPageIndices = pdfPages
+            .map((_, idx) => idx)
+            .filter(idx => {
+              if (pageBubbleFilter === 'all') return true;
+              const pageAnnos = annotations.filter(a => (a.page ?? 0) === idx);
+              if (pageBubbleFilter === 'annotated') {
+                return idx > 0 && pageAnnos.length > 0;
+              }
+              // 'unannotated': remaining evaluatable pages (Page 2..N) without any annotation
+              return idx > 0 && pageAnnos.length === 0;
+            });
+
+          return (
+            <div className="flex-1 min-w-0 mx-1 flex items-center gap-1.5 bg-gray-50/90 border border-gray-200 rounded-lg px-2 py-1">
+              <span
+                className={`text-[10px] font-extrabold px-1.5 py-0.5 rounded shrink-0 border ${
+                  evaluatablePagesCount > 0 && annotatedPagesCount === evaluatablePagesCount
+                    ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                    : 'bg-white text-gray-600 border-gray-200'
+                }`}
+                title={`${annotatedPagesCount} of ${evaluatablePagesCount} evaluatable pages annotated (Page 1 is Cover)`}
+              >
+                {annotatedPagesCount}/{evaluatablePagesCount}
+              </span>
+
+              {/* Saved Examiner Filter Configuration */}
+              <div
+                className="flex items-center bg-white border border-gray-200 rounded-md p-0.5 shrink-0"
+                title="Page filter preference (saved automatically for all copies)"
+              >
+                {[
+                  { id: 'all', label: 'All' },
+                  { id: 'annotated', label: 'Annotated' },
+                  { id: 'unannotated', label: 'Unannotated' }
+                ].map(opt => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => handleChangePageBubbleFilter(opt.id)}
+                    className={`px-1.5 py-0.5 rounded text-[10px] font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                      pageBubbleFilter === opt.id
+                        ? 'bg-teal-700 text-white shadow-2xs'
+                        : 'text-gray-600 hover:bg-gray-100'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+
+              <div
+                ref={pageBubbleStripRef}
+                className="flex items-center gap-1 overflow-x-auto no-scrollbar py-0.5 flex-1 min-w-0"
+              >
+                {filteredPageIndices.length === 0 ? (
+                  <span className="text-[10px] font-medium text-gray-400 italic px-1.5 whitespace-nowrap">
+                    {pageBubbleFilter === 'annotated' ? 'No annotated pages yet' : 'All pages annotated!'}
+                  </span>
+                ) : (
+                  filteredPageIndices.map((idx) => {
+                    const isCurrent = idx === currentPage;
+                    const pageAnnos = annotations.filter(a => (a.page ?? 0) === idx);
+                    const isBlank = pageAnnos.some(a => a.type === 'blank_page');
+                    const isAnnotated = pageAnnos.length > 0;
+                    const isCover = idx === 0;
+
+                    let bubbleClasses = '';
+                    let statusText = '';
+
+                    if (isCover) {
+                      statusText = `Page 1 — Cover Page (Annotations Disabled)`;
+                      bubbleClasses = isCurrent
+                        ? 'bg-gray-600 text-white border-gray-700 ring-2 ring-gray-300 shadow-xs'
+                        : 'bg-gray-100 text-gray-500 border-gray-300 hover:bg-gray-200';
+                    } else if (isBlank) {
+                      statusText = `Page ${idx + 1} — Marked Blank`;
+                      bubbleClasses = isCurrent
+                        ? 'bg-amber-500 text-white border-amber-600 ring-2 ring-amber-200 shadow-xs'
+                        : 'bg-amber-100 text-amber-800 border-amber-300 hover:bg-amber-200';
+                    } else if (isAnnotated) {
+                      statusText = `Page ${idx + 1} — Annotated (${pageAnnos.length})`;
+                      bubbleClasses = isCurrent
+                        ? 'bg-emerald-600 text-white border-emerald-700 ring-2 ring-emerald-300 shadow-xs'
+                        : 'bg-emerald-100 text-emerald-800 border-emerald-400 hover:bg-emerald-200';
+                    } else {
+                      statusText = `Page ${idx + 1} — Not Annotated`;
+                      bubbleClasses = isCurrent
+                        ? 'bg-rose-600 text-white border-rose-700 ring-2 ring-rose-300 shadow-xs'
+                        : 'bg-rose-50 text-rose-700 border-rose-300 hover:bg-rose-100';
+                    }
+
+                    return (
+                      <button
+                        key={idx}
+                        type="button"
+                        data-page-bubble={idx}
+                        onClick={() => setCurrentPage(idx)}
+                        title={statusText}
+                        className={`min-w-[22px] h-[22px] px-1 rounded-full text-[10px] font-bold border flex items-center justify-center shrink-0 transition-all cursor-pointer ${bubbleClasses}`}
+                      >
+                        {idx + 1}
+                      </button>
+                    );
+                  })
+                )}
+              </div>
+            </div>
+          );
+        })()}
+
         {/* Zoom controls in top status bar */}
-        <div className="flex items-center gap-1.5">
+        <div className="flex items-center gap-1.5 shrink-0">
           <button 
             onClick={() => setZoom(Math.max(0.2, zoom - 0.1))} 
             className="p-1 rounded bg-gray-100 hover:bg-gray-200 text-gray-600 transition-colors"
@@ -1725,8 +2070,8 @@ const PDFAnnotator = forwardRef(({ onAnnotationsChange, currentQuestion, current
       {/* Main Workspace Area: Left Tools Panel + Canvas */}
       <div className="flex-1 flex overflow-hidden relative">
 
-        {/* PEN OPTIONS PANEL — slides in when pen tool is active */}
-        {tool === 'pen' && !readOnly && !isCurrentPageBlank && (
+        {/* PEN OPTIONS PANEL — slides in only when pen tool is active */}
+        {tool === 'pen' && !readOnly && !isCurrentPageBlank && !isFirstPage && (
           <div className="absolute left-0 top-0 h-full z-20 flex items-start pt-2 pointer-events-none">
             <div
               className="pointer-events-auto ml-[60px] bg-white border border-purple-200 rounded-xl shadow-xl p-3 flex flex-col gap-3 animate-in slide-in-from-left duration-200"
@@ -1902,9 +2247,9 @@ const PDFAnnotator = forwardRef(({ onAnnotationsChange, currentQuestion, current
               {/* Undo */}
               <button
                 onClick={handleUndo}
-                disabled={annotations.length === 0 || readOnly}
+                disabled={annotations.length === 0 || readOnly || isFirstPage}
                 className="w-10 h-9 flex flex-col items-center justify-center rounded-lg bg-gray-100 hover:bg-gray-200 disabled:opacity-40 disabled:cursor-not-allowed text-gray-600 transition-colors"
-                title="Undo last annotation"
+                title={isFirstPage ? "Annotations disabled on Page 1" : "Undo last annotation"}
               >
                 <Undo size={15} />
                 <span className="text-[8px] font-bold">Undo</span>
@@ -1947,13 +2292,13 @@ const PDFAnnotator = forwardRef(({ onAnnotationsChange, currentQuestion, current
                   saveAnnotationsToStorage(updated);
                   onAnnotationsChange?.(updated);
                 }}
-                disabled={readOnly}
+                disabled={readOnly || isFirstPage}
                 className={`w-10 h-10 flex flex-col items-center justify-center rounded-lg transition-all disabled:opacity-40 disabled:cursor-not-allowed ${
                   isCurrentPageBlank
                     ? 'bg-red-600 text-white shadow-sm ring-2 ring-red-400 animate-pulse'
                     : 'bg-red-50 hover:bg-red-100 text-red-600 border border-red-200'
                 }`}
-                title={isCurrentPageBlank ? "Unmark blank page" : "Mark page as blank (clears annotations on this page)"}
+                title={isFirstPage ? "Annotations disabled on Page 1" : isCurrentPageBlank ? "Unmark blank page" : "Mark page as blank (clears annotations on this page)"}
               >
                 <FileText size={16} />
                 <span className="text-[8px] font-bold leading-tight">Blank</span>
@@ -1962,9 +2307,9 @@ const PDFAnnotator = forwardRef(({ onAnnotationsChange, currentQuestion, current
               {/* Clear Canvas */}
               <button 
                 onClick={clearCanvas} 
-                disabled={readOnly} 
+                disabled={readOnly || isFirstPage} 
                 className="w-10 h-9 flex flex-col items-center justify-center rounded-lg bg-red-100 text-red-700 hover:bg-red-200 disabled:opacity-40 disabled:cursor-not-allowed transition-colors" 
-                title="Clear Page Annotations"
+                title={isFirstPage ? "Annotations disabled on Page 1" : "Clear Page Annotations"}
               >
                 <RotateCcw size={14} />
                 <span className="text-[8px] font-bold">Clear</span>
@@ -1996,19 +2341,67 @@ const PDFAnnotator = forwardRef(({ onAnnotationsChange, currentQuestion, current
       {showTextInput && (
         <div className="fixed inset-0 bg-black/20 flex items-center justify-center z-50">
           <div className="bg-white rounded-lg p-6 shadow-xl border border-gray-200 w-96 animate-in zoom-in duration-150">
-            <h3 className="text-lg font-bold mb-4 text-gray-900">Add Feedback</h3>
+            <h3 className="text-lg font-bold mb-3 text-gray-900">Add Feedback</h3>
             <input
               type="text"
               value={textInput}
               onChange={(e) => setTextInput(e.target.value)}
               placeholder="Enter text..."
-              className="w-full px-3 py-2 border border-gray-300 rounded-lg mb-4 outline-none focus:border-teal-500 focus:ring-2 focus:ring-teal-100"
+              style={{
+                color: color,
+                fontSize: `${Math.min(28, Math.max(12, annoSize))}px`,
+                fontWeight: annoBold ? 'bold' : 'normal',
+                fontStyle: annoItalic ? 'italic' : 'normal'
+              }}
+              className="w-full px-3 py-2 border border-gray-300 rounded-lg mb-3 outline-none focus:border-teal-500 focus:ring-2 focus:ring-teal-100"
               autoFocus
               onKeyDown={(e) => e.key === 'Enter' && addTextAnnotation()}
             />
+            <div className="flex items-center justify-between gap-2 mb-4 p-2 rounded-lg bg-gray-50 border border-gray-200">
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => setAnnoSize(s => Math.max(10, s - 2))}
+                  className="w-6 h-6 flex items-center justify-center rounded bg-white border border-gray-200 hover:bg-gray-100 text-gray-700 cursor-pointer"
+                  title="Decrease Size"
+                ><Minus size={11} /></button>
+                <span className="text-xs font-bold text-teal-700 w-10 text-center">{annoSize}px</span>
+                <button
+                  type="button"
+                  onClick={() => setAnnoSize(s => Math.min(48, s + 2))}
+                  className="w-6 h-6 flex items-center justify-center rounded bg-white border border-gray-200 hover:bg-gray-100 text-gray-700 cursor-pointer"
+                  title="Increase Size"
+                ><Plus size={11} /></button>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setAnnoBold(b => !b)}
+                  className={`px-2 py-1 rounded border text-xs font-bold flex items-center gap-1 cursor-pointer ${
+                    annoBold ? 'bg-teal-700 text-white border-teal-800' : 'bg-white text-gray-700 border-gray-200 hover:bg-gray-100'
+                  }`}
+                  title="Bold"
+                ><Bold size={12} /></button>
+                <button
+                  type="button"
+                  onClick={() => setAnnoItalic(i => !i)}
+                  className={`px-2 py-1 rounded border text-xs font-bold flex items-center gap-1 cursor-pointer ${
+                    annoItalic ? 'bg-teal-700 text-white border-teal-800' : 'bg-white text-gray-700 border-gray-200 hover:bg-gray-100'
+                  }`}
+                  title="Italic"
+                ><Italic size={12} /></button>
+                <input
+                  type="color"
+                  value={color}
+                  onChange={e => setColor(e.target.value)}
+                  className="w-7 h-7 rounded cursor-pointer border border-gray-200 p-0.5 bg-white"
+                  title="Text Color"
+                />
+              </div>
+            </div>
             <div className="flex gap-2">
-              <button onClick={addTextAnnotation} className="flex-1 px-4 py-2 bg-teal-700 hover:bg-teal-800 text-white rounded-md font-semibold transition-colors">Add</button>
-              <button onClick={() => setShowTextInput(false)} className="flex-1 px-4 py-2 bg-gray-200 hover:bg-gray-300 text-gray-700 rounded-lg font-semibold transition-colors">Cancel</button>
+              <button onClick={addTextAnnotation} className="flex-1 px-4 py-2 bg-teal-700 hover:bg-teal-800 text-white rounded-md font-semibold transition-colors cursor-pointer">Add</button>
+              <button onClick={() => setShowTextInput(false)} className="flex-1 px-4 py-2 bg-gray-200 hover:bg-gray-300 text-gray-700 rounded-lg font-semibold transition-colors cursor-pointer">Cancel</button>
             </div>
           </div>
         </div>
@@ -2095,6 +2488,10 @@ const PDFAnnotator = forwardRef(({ onAnnotationsChange, currentQuestion, current
                         onDoubleClick={() => {
                           if (isBlocked) {
                             message.warning(blockedReason);
+                            return;
+                          }
+                          if ((pendingAnno?.page ?? currentPage) === 0) {
+                            message.warning("Annotations and marking are disabled on the first page (cover sheet). Switch to Page 2 or later.");
                             return;
                           }
                           if (isPageMarkedBlank(pendingAnno?.page ?? currentPage)) {
@@ -2314,17 +2711,138 @@ const PDFAnnotator = forwardRef(({ onAnnotationsChange, currentQuestion, current
             panStateRef.current.isPanning = false;
           }}
         >
-          <canvas
-            ref={canvasRef}
-            onMouseDown={startDrawing}
-            onMouseMove={draw}
-            onMouseUp={stopDrawing}
-            onMouseLeave={stopDrawing}
-            onContextMenu={handleContextMenu}
-            onDoubleClick={handleDoubleClick}
+          <div
+            className="relative flex-shrink-0"
             style={{ width: canvasSize.width * zoom, height: canvasSize.height * zoom }}
-            className={`flex-shrink-0 max-w-none bg-white shadow-md rounded-lg ${tool === 'move' ? 'cursor-move' : tool ? 'cursor-crosshair' : 'cursor-default'}`}
-          />
+          >
+            <canvas
+              ref={canvasRef}
+              onMouseDown={startDrawing}
+              onMouseMove={draw}
+              onMouseUp={stopDrawing}
+              onMouseLeave={stopDrawing}
+              onContextMenu={handleContextMenu}
+              onDoubleClick={handleDoubleClick}
+              style={{ width: canvasSize.width * zoom, height: canvasSize.height * zoom }}
+              className={`block max-w-none bg-white shadow-md rounded-lg ${tool === 'move' ? 'cursor-move' : tool ? 'cursor-crosshair' : 'cursor-default'}`}
+            />
+
+            {/* Google Docs-style Floating Pill Bar directly below the selected annotation */}
+            {!readOnly && showAnnotationTools && !isCurrentPageBlank && !isFirstPage && selectedAnno && selectedAnno.type !== 'blank_page' && (selectedAnno.page === undefined || selectedAnno.page === currentPage) && (() => {
+              const isPenSelected = selectedAnno.type === 'pen';
+              const currentSizeVal = isPenSelected
+                ? (selectedAnno.lineWidth || lineWidth)
+                : (selectedAnno.fontSize || selectedAnno.size || (selectedAnno.type === 'text' ? 16 : 18));
+              const minSizeVal = isPenSelected ? 1 : 10;
+              const maxSizeVal = isPenSelected ? 20 : 48;
+              const stepVal = isPenSelected ? 1 : 2;
+              const isBoldSelected = selectedAnno.bold !== undefined ? Boolean(selectedAnno.bold) : (selectedAnno.type === 'text');
+              const isItalicSelected = Boolean(selectedAnno.italic);
+
+              const scaledW = (canvasSize.width || 800) * zoom;
+              const scaledH = (canvasSize.height || 600) * zoom;
+
+              let anchorCenterX = (selectedAnno.x ?? 0) * zoom;
+              let anchorBottomY = (selectedAnno.y ?? 0) * zoom;
+              let anchorTopY = anchorBottomY;
+
+              if (selectedAnno.type === 'text') {
+                const tSize = (selectedAnno.fontSize || selectedAnno.size || 16) * zoom;
+                const estW = Math.max(40 * zoom, (selectedAnno.text?.length || 1) * tSize * 0.6);
+                anchorCenterX = (selectedAnno.x || 0) * zoom + estW / 2;
+                anchorTopY = (selectedAnno.y || 0) * zoom - tSize;
+                anchorBottomY = (selectedAnno.y || 0) * zoom + 10;
+              } else if (isPenSelected && selectedAnno.points?.length > 0) {
+                const xs = selectedAnno.points.map(p => p.x * zoom);
+                const ys = selectedAnno.points.map(p => p.y * zoom);
+                anchorCenterX = (Math.min(...xs) + Math.max(...xs)) / 2;
+                anchorTopY = Math.min(...ys) - 8;
+                anchorBottomY = Math.max(...ys) + 10;
+              } else {
+                const halfSym = Math.max(15, selectedAnno.size ? selectedAnno.size * 1.35 : (selectedAnno.lineWidth || 2) * 10) * zoom;
+                anchorCenterX = (selectedAnno.x || 0) * zoom;
+                anchorTopY = (selectedAnno.y || 0) * zoom - halfSym - 6;
+                anchorBottomY = (selectedAnno.y || 0) * zoom + halfSym + 10;
+              }
+
+              const pillApproxWidth = 178;
+              const pillHeight = 40;
+              const leftPos = Math.max(8, Math.min(scaledW - pillApproxWidth - 8, anchorCenterX - pillApproxWidth / 2));
+              const topPos = anchorBottomY + pillHeight + 8 <= scaledH
+                ? anchorBottomY
+                : Math.max(8, anchorTopY - pillHeight);
+
+              return (
+                <div
+                  onMouseDown={(e) => e.stopPropagation()}
+                  onClick={(e) => e.stopPropagation()}
+                  style={{ left: `${leftPos}px`, top: `${topPos}px` }}
+                  className="absolute z-30 flex items-center gap-1 bg-white rounded-full border border-gray-200/90 px-2 py-1 shadow-[0_6px_20px_rgba(0,0,0,0.16)] animate-in fade-in zoom-in-95 duration-150 select-none"
+                >
+                  {/* Size (- / value / +) */}
+                  <button
+                    type="button"
+                    onClick={() => applyAnnotationStyle(
+                      isPenSelected
+                        ? { lineWidth: Math.max(minSizeVal, currentSizeVal - stepVal) }
+                        : { size: Math.max(minSizeVal, currentSizeVal - stepVal) }
+                    )}
+                    disabled={currentSizeVal <= minSizeVal}
+                    className="w-6 h-6 flex items-center justify-center rounded-full hover:bg-gray-100 text-gray-700 disabled:opacity-35 transition-colors cursor-pointer"
+                    title="Decrease Size"
+                  >
+                    <Minus size={13} />
+                  </button>
+                  <span className="min-w-[26px] text-center text-xs font-bold text-gray-800">
+                    {currentSizeVal}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => applyAnnotationStyle(
+                      isPenSelected
+                        ? { lineWidth: Math.min(maxSizeVal, currentSizeVal + stepVal) }
+                        : { size: Math.min(maxSizeVal, currentSizeVal + stepVal) }
+                    )}
+                    disabled={currentSizeVal >= maxSizeVal}
+                    className="w-6 h-6 flex items-center justify-center rounded-full hover:bg-gray-100 text-gray-700 disabled:opacity-35 transition-colors cursor-pointer"
+                    title="Increase Size"
+                  >
+                    <Plus size={13} />
+                  </button>
+
+                  <div className="w-px h-4 bg-gray-200 mx-0.5" />
+
+                  {/* Bold (B) */}
+                  <button
+                    type="button"
+                    onClick={() => applyAnnotationStyle({ bold: !isBoldSelected })}
+                    className={`w-7 h-7 flex items-center justify-center rounded-full transition-all cursor-pointer ${
+                      isBoldSelected
+                        ? 'bg-teal-700 text-white shadow-xs'
+                        : 'text-gray-700 hover:bg-gray-100'
+                    }`}
+                    title="Bold"
+                  >
+                    <Bold size={14} />
+                  </button>
+
+                  {/* Italic (I) */}
+                  <button
+                    type="button"
+                    onClick={() => applyAnnotationStyle({ italic: !isItalicSelected })}
+                    className={`w-7 h-7 flex items-center justify-center rounded-full transition-all cursor-pointer ${
+                      isItalicSelected
+                        ? 'bg-teal-700 text-white shadow-xs'
+                        : 'text-gray-700 hover:bg-gray-100'
+                    }`}
+                    title="Italic"
+                  >
+                    <Italic size={14} />
+                  </button>
+                </div>
+              );
+            })()}
+          </div>
         </div>
 
         {/* PDF Navigation (Removed in favor of overlay arrows) */}
