@@ -91,7 +91,7 @@ export const MASTER_TEMPLATES = {
       { key: 'maxMarks', header: 'MaxMarks', required: true, type: 'decimal', width: 14, description: 'Maximum marks (> 0)' },
       { key: 'totalQuestions', header: 'TotalQuestions', required: true, type: 'int', width: 16, description: 'Total questions (> 0)', aliases: ['TotalQs'] },
       { key: 'subjectCodes', header: 'SubjectCodes', required: true, type: 'string', width: 26, description: 'Comma-separated subject code(s) or name(s)', aliases: ['Subjects', 'SubjectCode'] },
-      { key: 'sectionBatchId', header: 'SectionBatchId', required: false, type: 'int', width: 16, description: 'Optional Section Master Batch # to link' },
+      { key: 'sectionBatchId', header: 'SectionBatchId', required: false, type: 'int', width: 16, description: 'Optional Section Master Batch No to link' },
       { key: 'description', header: 'Description', required: false, type: 'string', width: 28, description: 'Optional description' },
       { key: 'isActive', header: 'IsActive', required: false, type: 'boolean', defaultValue: true, width: 12, description: 'True or False (default: True)', aliases: ['Status', 'Active'] },
     ]

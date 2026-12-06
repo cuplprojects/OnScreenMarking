@@ -13,7 +13,8 @@ import {
   Search,
   Sliders,
   X,
-  PieChart
+  PieChart,
+  Loader2
 } from 'lucide-react';
 import { useTable } from '../services/tableService';
 import TablePagination from '../components/TablePagination';
@@ -102,10 +103,45 @@ export default function ProjectDashboard() {
 
   // Selected Paper for Interactive Right Charts
   const [selectedPaper, setSelectedPaper] = useState(null);
+  const [projectPaperOptions, setProjectPaperOptions] = useState([]);
+  const [graphPaperLoading, setGraphPaperLoading] = useState(false);
   const [isBulkAutoAllocating, setIsBulkAutoAllocating] = useState(false);
 
   // Synced active paper with freshest data from papers list
   const activePaper = selectedPaper ? (papers.find(p => p.paperId === selectedPaper.paperId) || selectedPaper) : null;
+
+  const handleGraphPaperSelect = async (paperIdValue) => {
+    if (!paperIdValue) {
+      setSelectedPaper(null);
+      return;
+    }
+
+    const targetId = parseInt(paperIdValue, 10);
+    const inTable = papers.find(p => p.paperId === targetId);
+    if (inTable) {
+      setSelectedPaper(inTable);
+      return;
+    }
+
+    const opt = projectPaperOptions.find(o => o.paperId === targetId);
+    if (!projectId || !opt) return;
+
+    try {
+      setGraphPaperLoading(true);
+      const res = await apiCall(
+        `/papers/dashboard-stats?projectId=${projectId}&paperCode=${encodeURIComponent(opt.paperCode || '')}&page=1&pageSize=100`,
+        { hideErrorToast: true }
+      );
+      const matched = res?.items?.find(p => p.paperId === targetId);
+      if (matched) {
+        setSelectedPaper(matched);
+      }
+    } catch (err) {
+      console.error('Failed to load paper stats for chart:', err);
+    } finally {
+      setGraphPaperLoading(false);
+    }
+  };
 
   const handleSelectAll = (e) => {
     if (e.target.checked) {
@@ -212,9 +248,14 @@ export default function ProjectDashboard() {
   }, [encryptedProjectId, activeTab, setBreadcrumb]);
 
   useEffect(() => {
+    setSelectedPaper(null);
     if (projectId) {
       fetchProjectStats();
+      apiCall(`/papers/options?projectId=${projectId}`, { hideErrorToast: true })
+        .then(opts => setProjectPaperOptions(Array.isArray(opts) ? opts : []))
+        .catch(() => setProjectPaperOptions([]));
     } else {
+      setProjectPaperOptions([]);
       setError(null);
       setLoading(false);
     }
@@ -293,7 +334,7 @@ export default function ProjectDashboard() {
       <div className="w-full space-y-2.5">
         
         {/* Unified Card Header */}
-        <div className="bg-white rounded-xl border border-gray-100 px-4 py-2 shadow-sm">
+        <div className="bg-white rounded-xl border border-gray-100 px-4 py-2 shadow-sm relative z-40">
           <ProjectConfigHeader 
             completePercentage={stats?.completePercentage || 0}
             initialProjectName={project?.projectName}
@@ -857,6 +898,27 @@ export default function ProjectDashboard() {
                         {currentTotal} Scripts
                       </span>
                     </div>
+                  </div>
+
+                  {/* Paper Code & Name Filter Dropdown */}
+                  <div className="mb-3 flex items-center gap-1.5">
+                    <select
+                      value={activePaper ? String(activePaper.paperId) : ''}
+                      onChange={(e) => handleGraphPaperSelect(e.target.value)}
+                      disabled={graphPaperLoading}
+                      aria-label="Filter graph by paper code"
+                      className="w-full px-2.5 py-1.5 bg-gray-50 hover:bg-gray-100/70 border border-gray-200 rounded-lg text-[11px] font-bold text-gray-800 outline-none focus:ring-2 focus:ring-teal-500/20 focus:border-teal-600 transition-all cursor-pointer truncate"
+                    >
+                      <option value="">All Papers (Overall Project)</option>
+                      {(projectPaperOptions.length > 0 ? projectPaperOptions : papers).map(opt => (
+                        <option key={opt.paperId} value={String(opt.paperId)}>
+                          {opt.paperCode}{opt.paperName ? ` - ${opt.paperName}` : ''}
+                        </option>
+                      ))}
+                    </select>
+                    {graphPaperLoading && (
+                      <Loader2 size={14} className="animate-spin text-teal-600 shrink-0" />
+                    )}
                   </div>
 
                   {/* SVG Donut Chart */}

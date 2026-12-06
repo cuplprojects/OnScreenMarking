@@ -156,61 +156,245 @@ namespace API.Controllers
         }
 
         [HttpGet("examiner-performance")]
-        public async Task<IActionResult> GetExaminerPerformance()
+        public async Task<IActionResult> GetExaminerPerformance(
+            [FromQuery] int? universityId = null,
+            [FromQuery] int? projectId = null,
+            [FromQuery] int? subjectId = null)
         {
             try
             {
-                var examiners = await _context.Users
+                int? targetUniversityId = universityId;
+                if (!targetUniversityId.HasValue || targetUniversityId.Value <= 0)
+                {
+                    var userTypeClaim = User.FindFirst("userType")?.Value
+                        ?? User.FindFirst(System.Security.Claims.ClaimTypes.Role)?.Value;
+                    if (!string.Equals(userTypeClaim, "admin", StringComparison.OrdinalIgnoreCase))
+                    {
+                        var loggedInUserIdStr = User.FindFirst("id")?.Value;
+                        if (int.TryParse(loggedInUserIdStr, out int userId))
+                        {
+                            var userUnivId = await _context.Users
+                                .AsNoTracking()
+                                .Where(u => u.Id == userId)
+                                .Select(u => u.UniversityId)
+                                .FirstOrDefaultAsync();
+                            if (userUnivId.HasValue && userUnivId.Value > 0)
+                            {
+                                targetUniversityId = userUnivId.Value;
+                            }
+                        }
+                    }
+                }
+
+                var examinersQuery = _context.Users
                     .AsNoTracking()
-                    .Where(u => u.UserType == "examiner")
+                    .Where(u => u.UserType == "examiner" && u.IsActive);
+
+                if (targetUniversityId.HasValue && targetUniversityId.Value > 0)
+                {
+                    examinersQuery = examinersQuery.Where(u => u.UniversityId == targetUniversityId.Value);
+                }
+
+                var examiners = await examinersQuery
+                    .OrderBy(u => u.Name)
+                    .Select(u => new { u.Id, u.Name, u.Email })
                     .ToListAsync();
 
+                var examinerMap = examiners.ToDictionary(e => e.Id);
                 var examinerIds = examiners.Select(e => e.Id).ToList();
 
-                // Compute examiner aggregates directly in SQL (single query instead of N+1)
-                var markingStats = await _context.Markings
+                // Load matching active ProjectPapers scoped by university, project, and subject
+                var ppQuery = _context.ProjectPapers
                     .AsNoTracking()
-                    .Where(m => examinerIds.Contains(m.ExaminerId) && m.Status == MarkingStatus.submitted)
-                    .GroupBy(m => m.ExaminerId)
-                    .Select(g => new
-                    {
-                        ExaminerId = g.Key,
-                        Count = g.Count(),
-                        TotalMarks = g.Sum(m => m.TotalMarks),
-                        ContestedCount = g.Count(m => m.Script != null && m.Script.IsReEvaluationRequested == true)
-                    })
-                    .ToDictionaryAsync(g => g.ExaminerId, g => g);
+                    .Where(pp => pp.IsActive && pp.Paper != null && pp.Project != null);
 
-                var performanceData = examiners.Select(examiner =>
+                if (targetUniversityId.HasValue && targetUniversityId.Value > 0)
                 {
-                    if (!markingStats.TryGetValue(examiner.Id, out var st) || st.Count == 0)
+                    ppQuery = ppQuery.Where(pp =>
+                        pp.Project.UniversityId == targetUniversityId.Value ||
+                        pp.Paper.UniversityId == targetUniversityId.Value);
+                }
+
+                if (projectId.HasValue && projectId.Value > 0)
+                {
+                    ppQuery = ppQuery.Where(pp => pp.ProjectId == projectId.Value);
+                }
+
+                if (subjectId.HasValue && subjectId.Value > 0)
+                {
+                    ppQuery = ppQuery.Where(pp => pp.Paper.SubjectPapers.Any(sp => sp.SubjectId == subjectId.Value));
+                }
+
+                var projectPapers = await ppQuery
+                    .Select(pp => new
                     {
-                        return new
+                        pp.Id,
+                        pp.ProjectId,
+                        pp.PaperId,
+                        PaperCode = pp.Paper.PaperCode,
+                        PaperName = pp.Paper.PaperName
+                    })
+                    .ToListAsync();
+
+                var ppMap = projectPapers.ToDictionary(pp => pp.Id);
+                var projectPaperIds = projectPapers.Select(pp => pp.Id).ToList();
+
+                // Fetch paper-examiner assignments, active allocations, and submitted markings in bulk
+                var assignedPairs = (examinerIds.Any() && projectPaperIds.Any())
+                    ? await _context.PaperExaminers
+                        .AsNoTracking()
+                        .Where(pe => pe.IsActive &&
+                                     examinerIds.Contains(pe.ExaminerId) &&
+                                     projectPaperIds.Contains(pe.ProjectPaperId))
+                        .Select(pe => new { pe.ExaminerId, pe.ProjectPaperId })
+                        .Distinct()
+                        .ToListAsync()
+                    : new();
+
+                var activeAllocations = (examinerIds.Any() && projectPaperIds.Any())
+                    ? await _context.Allocations
+                        .AsNoTracking()
+                        .Where(a => a.AssignmentStatus &&
+                                    a.Script != null &&
+                                    examinerIds.Contains(a.ExaminerId) &&
+                                    projectPaperIds.Contains(a.Script.ProjectPaperId))
+                        .Select(a => new
                         {
-                            examiner = examiner.Name,
-                            email = examiner.Email,
-                            scriptsEvaluated = 0,
-                            avgMarks = 0m,
-                            accuracy = "N/A"
-                        };
-                    }
+                            a.ExaminerId,
+                            ProjectPaperId = a.Script.ProjectPaperId,
+                            a.AllocationId,
+                            a.ScriptId,
+                            a.Status
+                        })
+                        .ToListAsync()
+                    : new();
 
-                    decimal avgMarks = st.TotalMarks / st.Count;
-                    decimal accuracyPct = ((decimal)(st.Count - st.ContestedCount) / st.Count) * 100m;
+                var submittedMarkings = (examinerIds.Any() && projectPaperIds.Any())
+                    ? await _context.Markings
+                        .AsNoTracking()
+                        .Where(m => m.Status == MarkingStatus.submitted &&
+                                    m.Script != null &&
+                                    examinerIds.Contains(m.ExaminerId) &&
+                                    projectPaperIds.Contains(m.Script.ProjectPaperId))
+                        .Select(m => new
+                        {
+                            m.ExaminerId,
+                            ProjectPaperId = m.Script.ProjectPaperId,
+                            m.AllocationId,
+                            m.ScriptId,
+                            m.TotalMarks,
+                            IsContested = m.Script.IsReEvaluationRequested == true
+                        })
+                        .ToListAsync()
+                    : new();
 
-                    return new
+                var pairKeys = new HashSet<(int ExaminerId, int ProjectPaperId)>();
+                foreach (var p in assignedPairs) pairKeys.Add((p.ExaminerId, p.ProjectPaperId));
+                foreach (var a in activeAllocations) pairKeys.Add((a.ExaminerId, a.ProjectPaperId));
+                foreach (var m in submittedMarkings) pairKeys.Add((m.ExaminerId, m.ProjectPaperId));
+
+                var allocsByPair = activeAllocations
+                    .GroupBy(a => (a.ExaminerId, a.ProjectPaperId))
+                    .ToDictionary(g => g.Key, g => g.ToList());
+
+                var markingsByPair = submittedMarkings
+                    .GroupBy(m => (m.ExaminerId, m.ProjectPaperId))
+                    .ToDictionary(g => g.Key, g => g.ToList());
+
+                var performanceData = new List<object>();
+                var examinersWithRows = new HashSet<int>();
+
+                foreach (var (exId, ppId) in pairKeys)
+                {
+                    if (!examinerMap.TryGetValue(exId, out var examiner) || !ppMap.TryGetValue(ppId, out var pp))
+                        continue;
+
+                    examinersWithRows.Add(exId);
+
+                    var pairAllocs = allocsByPair.GetValueOrDefault((exId, ppId));
+                    var pairMarkings = markingsByPair.GetValueOrDefault((exId, ppId));
+
+                    int evaluated = pairMarkings?.Count ?? 0;
+                    var submittedAllocIds = pairMarkings != null
+                        ? pairMarkings.Select(m => m.AllocationId).ToHashSet()
+                        : new HashSet<int>();
+                    var submittedScriptIds = pairMarkings != null
+                        ? pairMarkings.Select(m => m.ScriptId).ToHashSet()
+                        : new HashSet<int>();
+
+                    int notEvaluated = pairAllocs != null
+                        ? pairAllocs.Count(a =>
+                            a.Status != AllocationStatus.submitted &&
+                            !submittedAllocIds.Contains(a.AllocationId) &&
+                            !submittedScriptIds.Contains(a.ScriptId))
+                        : 0;
+
+                    int allocated = evaluated + notEvaluated;
+                    decimal avgMarks = evaluated > 0
+                        ? Math.Round(pairMarkings!.Sum(m => m.TotalMarks) / evaluated, 2)
+                        : 0m;
+                    int contestedCount = pairMarkings?.Count(m => m.IsContested) ?? 0;
+                    string accuracy = evaluated > 0
+                        ? $"{Math.Round(((decimal)(evaluated - contestedCount) / evaluated) * 100m, 1)}%"
+                        : "N/A";
+
+                    string status = allocated == 0
+                        ? "No Scripts"
+                        : notEvaluated == 0
+                            ? "Completed"
+                            : evaluated > 0
+                                ? "In Progress"
+                                : "Pending";
+
+                    performanceData.Add(new
                     {
+                        examinerId = examiner.Id,
                         examiner = examiner.Name,
                         email = examiner.Email,
-                        scriptsEvaluated = st.Count,
-                        avgMarks = Math.Round(avgMarks, 2),
-                        accuracy = $"{Math.Round(accuracyPct, 1)}%"
-                    };
-                }).ToList();
+                        projectId = pp.ProjectId,
+                        projectPaperId = pp.Id,
+                        paperId = pp.PaperId,
+                        paperCode = pp.PaperCode ?? "-",
+                        paperName = pp.PaperName ?? "-",
+                        allocated,
+                        evaluated,
+                        scriptsEvaluated = evaluated,
+                        notEvaluated,
+                        status,
+                        avgMarks,
+                        accuracy
+                    });
+                }
+
+                // When unfiltered by project/subject, keep examiners who have no assigned papers yet visible
+                if ((!projectId.HasValue || projectId.Value <= 0) && (!subjectId.HasValue || subjectId.Value <= 0))
+                {
+                    foreach (var examiner in examiners.Where(e => !examinersWithRows.Contains(e.Id)))
+                    {
+                        performanceData.Add(new
+                        {
+                            examinerId = examiner.Id,
+                            examiner = examiner.Name,
+                            email = examiner.Email,
+                            projectId = (int?)null,
+                            projectPaperId = (int?)null,
+                            paperId = (int?)null,
+                            paperCode = "-",
+                            paperName = "-",
+                            allocated = 0,
+                            evaluated = 0,
+                            scriptsEvaluated = 0,
+                            notEvaluated = 0,
+                            status = "Unassigned",
+                            avgMarks = 0m,
+                            accuracy = "N/A"
+                        });
+                    }
+                }
 
                 return Ok(new { success = true, data = performanceData });
             }
-            catch (Exception ex)
+            catch (Exception)
             {
                 return StatusCode(500, new { success = false, message = "An unexpected error occurred while processing your request." });
             }

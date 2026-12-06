@@ -1,4 +1,4 @@
-﻿import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { Link, useLocation, useSearchParams, useNavigate } from 'react-router-dom';
 import {
   Calendar,
@@ -178,7 +178,7 @@ export default function ProjectConfigHeader({ completePercentage = 0, title, tit
   };
 
   return (
-    <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 select-none z-10 relative">
+    <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 select-none z-40 relative">
       {/* Brand & Identity */}
       <div className="flex flex-wrap items-center gap-4 relative" ref={dropdownRef}>
         <div className="flex items-center gap-3">

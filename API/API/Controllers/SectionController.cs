@@ -345,7 +345,7 @@ namespace API.Controllers
                 int assignedBatchId = dto.BatchId > 0 ? dto.BatchId : (await _context.SectionMasters.MaxAsync(sm => (int?)sm.BatchId) ?? 0) + 1;
                 var exists = await _context.SectionMasters.AnyAsync(sm => sm.BatchId == assignedBatchId && sm.Name.ToLower() == dto.Name.Trim().ToLower());
                 if (exists)
-                    return BadRequest(new { success = false, message = $"A section with name '{dto.Name}' already exists in Batch #{assignedBatchId}" });
+                    return BadRequest(new { success = false, message = $"A section with name '{dto.Name}' already exists in Batch {assignedBatchId}" });
 
                 int totalQ = dto.TotalQuestions > 0 ? dto.TotalQuestions : (dto.EndQuestion >= dto.StartQuestion ? dto.EndQuestion - dto.StartQuestion + 1 : 1);
                 var master = new SectionMaster
@@ -569,7 +569,7 @@ namespace API.Controllers
                             return Conflict(new
                             {
                                 success = false,
-                                message = $"Same section configuration batch already exists (Batch #{candidateId})",
+                                message = $"Same section configuration batch already exists (Batch {candidateId})",
                                 existingBatchId = candidateId
                             });
                         }
@@ -587,7 +587,7 @@ namespace API.Controllers
                     var existsInDb = await _context.SectionMasters.AnyAsync(sm => 
                         sm.BatchId == assignedBatchId && sm.Name.ToLower() == s.Name.Trim().ToLower());
                     if (existsInDb)
-                        return BadRequest(new { success = false, message = $"Section '{s.Name}' already exists in Batch #{assignedBatchId}" });
+                        return BadRequest(new { success = false, message = $"Section '{s.Name}' already exists in Batch {assignedBatchId}" });
 
                     int totalQ = s.TotalQuestions > 0 ? s.TotalQuestions : (s.EndQuestion >= s.StartQuestion ? s.EndQuestion - s.StartQuestion + 1 : 1);
 
@@ -657,7 +657,7 @@ namespace API.Controllers
 
                 return Ok(new { 
                     success = true, 
-                    message = $"Successfully created {newMasters.Count} section(s) for Batch #{assignedBatchId}",
+                    message = $"Successfully created {newMasters.Count} section(s) for Batch {assignedBatchId}",
                     batchId = assignedBatchId,
                     sections = newMasters
                 });
@@ -684,7 +684,7 @@ namespace API.Controllers
                 int targetBatchId = dto.BatchId > 0 ? dto.BatchId : master.BatchId;
                 var duplicate = await _context.SectionMasters.AnyAsync(sm => sm.Id != id && sm.BatchId == targetBatchId && sm.Name.ToLower() == dto.Name.Trim().ToLower());
                 if (duplicate)
-                    return BadRequest(new { success = false, message = $"Another section master with name '{dto.Name}' already exists in Batch #{targetBatchId}" });
+                    return BadRequest(new { success = false, message = $"Another section master with name '{dto.Name}' already exists in Batch {targetBatchId}" });
 
                 int totalQ = dto.TotalQuestions > 0 ? dto.TotalQuestions : (dto.EndQuestion >= dto.StartQuestion ? dto.EndQuestion - dto.StartQuestion + 1 : 1);
 
@@ -1031,7 +1031,7 @@ namespace API.Controllers
 
                 return Ok(new { 
                     success = true, 
-                    message = $"Batch #{targetBatchId} updated successfully", 
+                    message = $"Batch {targetBatchId} updated successfully", 
                     batchId = targetBatchId 
                 });
             }
@@ -1221,6 +1221,8 @@ namespace API.Controllers
                         .SetProperty(p => p.BatchId, finalBatchId)
                         .SetProperty(p => p.IsSectionConfigured, true)
                         .SetProperty(p => p.UpdatedAt, DateTime.UtcNow));
+
+                await SyncScriptsBatchIdForPaperAsync(sectionDto.PaperId, null, finalBatchId);
 
                 await _context.Papers
                     .Where(p => p.PaperId == sectionDto.PaperId)
@@ -1436,6 +1438,8 @@ namespace API.Controllers
                             .SetProperty(p => p.BatchId, section.BatchId)
                             .SetProperty(p => p.IsSectionConfigured, true)
                             .SetProperty(p => p.UpdatedAt, DateTime.UtcNow));
+
+                    await SyncScriptsBatchIdForPaperAsync(section.PaperId, null, section.BatchId);
                 }
 
                 // Handle SectionMaster updates
@@ -1844,6 +1848,8 @@ namespace API.Controllers
                                 .SetProperty(p => p.BatchId, firstSecBatch.Value)
                                 .SetProperty(p => p.IsSectionConfigured, true)
                                 .SetProperty(p => p.UpdatedAt, DateTime.UtcNow));
+
+                        await SyncScriptsBatchIdForPaperAsync(targetPaperId, request.ProjectId, firstSecBatch.Value);
                     }
                     else
                     {
@@ -2123,6 +2129,8 @@ namespace API.Controllers
                         .SetProperty(p => p.IsSectionConfigured, true)
                         .SetProperty(p => p.UpdatedAt, DateTime.UtcNow));
 
+                    await SyncScriptsBatchIdForPaperAsync(paperId, request.ProjectId, masterBatchId);
+
                     // If ProjectId was provided and no ProjectPaper exists yet, create one
                     if (affectedPps == 0 && request.ProjectId.HasValue && request.ProjectId.Value > 0)
                     {
@@ -2286,6 +2294,8 @@ namespace API.Controllers
                             .SetProperty(p => p.BatchId, targetBatchId)
                             .SetProperty(p => p.IsSectionConfigured, true)
                             .SetProperty(p => p.UpdatedAt, DateTime.UtcNow));
+
+                    await SyncScriptsBatchIdForPaperAsync(request.PaperId, request.ProjectId, targetBatchId);
                 }
                 else
                 {
@@ -2300,6 +2310,8 @@ namespace API.Controllers
                             .SetProperty(p => p.BatchId, (int?)null)
                             .SetProperty(p => p.IsSectionConfigured, false)
                             .SetProperty(p => p.UpdatedAt, DateTime.UtcNow));
+
+                    await SyncScriptsBatchIdForPaperAsync(request.PaperId, request.ProjectId, null);
                 }
                 return Ok(new { success = true, message = "Paper master section mapping updated successfully" });
             }
@@ -2431,6 +2443,23 @@ namespace API.Controllers
             {
                 return StatusCode(500, new { success = false, message = "An unexpected error occurred while importing section masters." });
             }
+        }
+
+        private async Task<int> SyncScriptsBatchIdForPaperAsync(int paperId, int? projectId, int? batchId)
+        {
+            var ppIdsQuery = _context.ProjectPapers.Where(pp => pp.PaperId == paperId);
+            if (projectId.HasValue && projectId.Value > 0)
+            {
+                ppIdsQuery = ppIdsQuery.Where(pp => pp.ProjectId == projectId.Value);
+            }
+            var ppIds = await ppIdsQuery.Select(pp => pp.Id).ToListAsync();
+            if (!ppIds.Any()) return 0;
+
+            return await _context.Scripts
+                .Where(s => ppIds.Contains(s.ProjectPaperId))
+                .ExecuteUpdateAsync(setter => setter
+                    .SetProperty(s => s.BatchId, batchId)
+                    .SetProperty(s => s.UpdatedAt, DateTime.UtcNow));
         }
     }
 
