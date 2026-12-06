@@ -54,6 +54,13 @@ const courseService = {
     return apiCall(`/courses/${courseId}/subjects/${subjectId}`, {
       method: 'DELETE'
     });
+  },
+
+  bulkImportCourses: async (universityId, items) => {
+    return apiCall('/courses/bulk-import', {
+      method: 'POST',
+      body: JSON.stringify({ universityId: universityId ? Number(universityId) : null, items })
+    });
   }
 };
 

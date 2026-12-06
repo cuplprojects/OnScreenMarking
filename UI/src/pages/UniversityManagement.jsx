@@ -1,15 +1,19 @@
 import React, { useState, useCallback } from 'react';
-import { Plus, Edit2, Trash2, Search, ArrowUp, ArrowDown, ArrowUpDown, X } from 'lucide-react';
+import { Plus, Edit2, Trash2, Search, ArrowUp, ArrowDown, ArrowUpDown, X, Download, Upload } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import universityService from '../services/universityService';
 import message from '../services/messageService';
 import { useTable } from '../services/tableService';
 import TablePagination from '../components/TablePagination';
 import ColumnFilter from '../components/ColumnFilter';
+import MasterImportModal from '../components/MasterImportModal';
+import { MASTER_TEMPLATES } from '../constants/masterTemplates';
+import { downloadMasterExcelTemplate } from '../utils/masterExcel';
 
 export default function UniversityManagement() {
   const { hasPermission } = useAuth();
   const [showFormModal, setShowFormModal] = useState(false);
+  const [showImportModal, setShowImportModal] = useState(false);
   const [editingId, setEditingId] = useState(null);
   const [formData, setFormData] = useState({
     universityName: '',
@@ -143,13 +147,34 @@ export default function UniversityManagement() {
               </div>
 
               {hasPermission('CREATE_UNIVERSITY') && (
-                <button
-                  onClick={() => setShowFormModal(true)}
-                  className="flex items-center gap-1.5 px-4 py-2 bg-teal-700 hover:bg-teal-800 text-white rounded-md font-bold text-[10px] uppercase tracking-wider transition-all shadow-sm hover:shadow shrink-0 cursor-pointer"
-                >
-                  <Plus size={13} />
-                  <span>Add University</span>
-                </button>
+                <>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      downloadMasterExcelTemplate(MASTER_TEMPLATES.universities);
+                      message.success('Downloaded universities template.');
+                    }}
+                    className="flex items-center gap-1.5 px-3 py-2 bg-gray-100 hover:bg-gray-200 text-gray-700 border border-gray-200 rounded-md font-bold text-[10px] uppercase tracking-wider transition-all shadow-sm shrink-0 cursor-pointer"
+                  >
+                    <Download size={13} />
+                    <span>Template</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowImportModal(true)}
+                    className="flex items-center gap-1.5 px-3 py-2 bg-gray-100 hover:bg-gray-200 text-gray-700 border border-gray-200 rounded-md font-bold text-[10px] uppercase tracking-wider transition-all shadow-sm shrink-0 cursor-pointer"
+                  >
+                    <Upload size={13} />
+                    <span>Import Excel</span>
+                  </button>
+                  <button
+                    onClick={() => setShowFormModal(true)}
+                    className="flex items-center gap-1.5 px-4 py-2 bg-teal-700 hover:bg-teal-800 text-white rounded-md font-bold text-[10px] uppercase tracking-wider transition-all shadow-sm hover:shadow shrink-0 cursor-pointer"
+                  >
+                    <Plus size={13} />
+                    <span>Add University</span>
+                  </button>
+                </>
               )}
             </div>
           </div>
@@ -416,6 +441,15 @@ export default function UniversityManagement() {
           </div>
         </div>
       )}
+
+      <MasterImportModal
+        isOpen={showImportModal}
+        onClose={() => setShowImportModal(false)}
+        title="Import Universities from Excel"
+        templateConfig={MASTER_TEMPLATES.universities}
+        onImportRows={(rows) => universityService.bulkImportUniversities(rows)}
+        onSuccess={refreshUniversities}
+      />
     </div>
   );
 }

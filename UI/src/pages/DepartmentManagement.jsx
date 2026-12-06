@@ -7,6 +7,9 @@ import departmentService from '../services/departmentService';
 import { useTable } from '../services/tableService';
 import TablePagination from '../components/TablePagination';
 import AddDepartmentModal from '../components/AddDepartmentModal';
+import MasterImportModal from '../components/MasterImportModal';
+import { MASTER_TEMPLATES } from '../constants/masterTemplates';
+import { downloadMasterExcelTemplate } from '../utils/masterExcel';
 import ColumnFilter from '../components/ColumnFilter';
 import { 
   Building2, 
@@ -84,6 +87,7 @@ export default function DepartmentManagement() {
   };
 
   const [showForm, setShowForm] = useState(false);
+  const [showImportModal, setShowImportModal] = useState(false);
   const [editingId, setEditingId] = useState(null);
   const [formData, setFormData] = useState({
     name: '',
@@ -100,6 +104,11 @@ export default function DepartmentManagement() {
       search,
       setSearch,
       searchPlaceholder: 'Search departments…',
+      onDownloadTemplate: canCreate ? () => {
+        downloadMasterExcelTemplate(MASTER_TEMPLATES.departments);
+        message.success('Downloaded departments template.');
+      } : undefined,
+      onOpenImport: canCreate ? () => setShowImportModal(true) : undefined,
       actionLabel: canCreate ? 'Add Department' : undefined,
       onAction: canCreate ? () => setShowForm(true) : undefined,
       count: totalCount,
@@ -157,6 +166,15 @@ export default function DepartmentManagement() {
           initialData={formData}
           activeUniversityId={activeUniversityId}
         />
+
+      <MasterImportModal
+        isOpen={showImportModal}
+        onClose={() => setShowImportModal(false)}
+        title="Import Departments from Excel"
+        templateConfig={MASTER_TEMPLATES.departments}
+        onImportRows={(rows) => departmentService.bulkImportDepartments(activeUniversityId, rows)}
+        onSuccess={refresh}
+      />
 
         {/* Departments List Table */}
         <div className="bg-white rounded-xl border border-gray-100 shadow-sm overflow-hidden">

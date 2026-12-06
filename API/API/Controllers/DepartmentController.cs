@@ -140,7 +140,7 @@ namespace API.Controllers
         {
             try
             {
-                if (string.IsNullOrEmpty(department.Name))
+                if (string.IsNullOrWhiteSpace(department.Name))
                     return BadRequest(new { success = false, message = "Department name is required" });
 
                 if (department.UniversityId <= 0)
@@ -164,6 +164,14 @@ namespace API.Controllers
                     }
                 }
 
+                var trimmedName = department.Name.Trim();
+                var duplicate = await _context.Departments.AnyAsync(d =>
+                    d.UniversityId == department.UniversityId &&
+                    d.Name.ToLower() == trimmedName.ToLower());
+                if (duplicate)
+                    return BadRequest(new { success = false, message = $"Department '{trimmedName}' already exists for this university" });
+
+                department.Name = trimmedName;
                 department.DepartmentId = 0; // Prevent mass assignment ID injection (M8)
                 department.IsActive = true;
                 department.CreatedAt = DateTime.UtcNow;
@@ -190,7 +198,18 @@ namespace API.Controllers
                 if (existingDepartment == null)
                     return NotFound(new { success = false, message = "Department not found" });
 
-                existingDepartment.Name = department.Name;
+                if (string.IsNullOrWhiteSpace(department.Name))
+                    return BadRequest(new { success = false, message = "Department name is required" });
+
+                var trimmedName = department.Name.Trim();
+                var duplicate = await _context.Departments.AnyAsync(d =>
+                    d.DepartmentId != id &&
+                    d.UniversityId == existingDepartment.UniversityId &&
+                    d.Name.ToLower() == trimmedName.ToLower());
+                if (duplicate)
+                    return BadRequest(new { success = false, message = $"Department '{trimmedName}' already exists for this university" });
+
+                existingDepartment.Name = trimmedName;
                 existingDepartment.IsActive = department.IsActive;
                 existingDepartment.UpdatedAt = DateTime.UtcNow;
 
@@ -202,6 +221,96 @@ namespace API.Controllers
             catch (Exception ex)
             {
                 return StatusCode(500, new { success = false, message = "An unexpected error occurred while processing your request." });
+            }
+        }
+
+        [HttpPost("bulk-import")]
+        [RequirePermission("CREATE_DEPARTMENT")]
+        public async Task<IActionResult> BulkImportDepartments([FromBody] DepartmentBulkImportDto dto)
+        {
+            try
+            {
+                if (dto == null || !dto.UniversityId.HasValue || dto.UniversityId.Value <= 0)
+                    return BadRequest(new { success = false, message = "University ID is required." });
+
+                if (dto.Items == null || dto.Items.Count == 0)
+                    return BadRequest(new { success = false, message = "No rows found in uploaded file." });
+
+                int universityId = dto.UniversityId.Value;
+                var university = await _context.Universities.FindAsync(universityId);
+                if (university == null)
+                    return BadRequest(new { success = false, message = "University not found." });
+
+                var userType = User.FindFirst("userType")?.Value;
+                if (userType == "coordinator")
+                {
+                    var userIdClaim = User.FindFirst("id")?.Value;
+                    if (int.TryParse(userIdClaim, out int userId))
+                    {
+                        var user = await _context.Users.FindAsync(userId);
+                        if (user?.UniversityId != universityId)
+                            return Forbid();
+                    }
+                }
+
+                var existingNames = (await _context.Departments
+                        .Where(d => d.UniversityId == universityId)
+                        .Select(d => d.Name)
+                        .ToListAsync())
+                    .Select(n => n.Trim().ToLower())
+                    .ToHashSet();
+
+                var batchNames = new HashSet<string>();
+                var toAdd = new List<Department>();
+                var errors = new List<string>();
+
+                for (int i = 0; i < dto.Items.Count; i++)
+                {
+                    int rowNo = i + 2;
+                    var item = dto.Items[i];
+                    var name = (item.DepartmentName ?? item.Name)?.Trim() ?? "";
+                    if (string.IsNullOrWhiteSpace(name))
+                    {
+                        errors.Add($"Row {rowNo}: DepartmentName is required.");
+                        continue;
+                    }
+
+                    var key = name.ToLower();
+                    if (existingNames.Contains(key) || batchNames.Contains(key))
+                    {
+                        errors.Add($"Row {rowNo}: Department '{name}' already exists.");
+                        continue;
+                    }
+
+                    batchNames.Add(key);
+                    toAdd.Add(new Department
+                    {
+                        Name = name,
+                        UniversityId = universityId,
+                        IsActive = item.IsActive ?? true,
+                        CreatedAt = DateTime.UtcNow,
+                        UpdatedAt = DateTime.UtcNow
+                    });
+                }
+
+                if (toAdd.Count > 0)
+                {
+                    _context.Departments.AddRange(toAdd);
+                    await _context.SaveChangesAsync();
+                }
+
+                return Ok(new
+                {
+                    success = true,
+                    importedCount = toAdd.Count,
+                    failedCount = errors.Count,
+                    errors,
+                    message = $"Imported {toAdd.Count} departments. Failed rows: {errors.Count}"
+                });
+            }
+            catch (Exception ex)
+            {
+                return StatusCode(500, new { success = false, message = "An unexpected error occurred while importing departments." });
             }
         }
 

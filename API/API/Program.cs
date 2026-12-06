@@ -259,11 +259,113 @@ using (var scope = app.Services.CreateScope())
             cmd.CommandText = "ALTER TABLE `QuestionMasters` ADD COLUMN `Part` varchar(50) NULL;";
             cmd.ExecuteNonQuery();
         }
+
+        var logger = scope.ServiceProvider.GetService<ILogger<Program>>();
+
+        // Migrate legacy university-scoped Subject indexes to global unique indexes on SubName and SubCode
+        foreach (var oldSubjectIdx in new[] { "IX_Subjects_UniversityId_SubName", "IX_Subjects_UniversityId_SubCode" })
+        {
+            try
+            {
+                cmd.CommandText = $@"
+                    SELECT COUNT(*)
+                    FROM INFORMATION_SCHEMA.STATISTICS
+                    WHERE TABLE_SCHEMA = DATABASE()
+                      AND TABLE_NAME = 'Subjects'
+                      AND INDEX_NAME = '{oldSubjectIdx}';";
+                if (Convert.ToInt32(cmd.ExecuteScalar()) > 0)
+                {
+                    cmd.CommandText = $"DROP INDEX `{oldSubjectIdx}` ON `Subjects`;";
+                    cmd.ExecuteNonQuery();
+                }
+            }
+            catch (Exception dropEx)
+            {
+                logger?.LogWarning(dropEx, "Could not drop legacy subject index {IndexName}", oldSubjectIdx);
+            }
+        }
+
+        // Ensure varchar(255) + UNIQUE indexes on all Master name/code columns
+        var uniqueSpecs = new (string Table, string[] VarcharCols, string IndexName, string IndexCols)[]
+        {
+            ("Universities",   new[] { "UniversityName" }, "IX_Universities_UniversityName", "`UniversityName`"),
+            ("Colleges",       new[] { "CollegeName" },    "IX_Colleges_CollegeName",        "`CollegeName`"),
+            ("Colleges",       new[] { "CollegeCode" },    "IX_Colleges_CollegeCode",        "`CollegeCode`"),
+            ("Departments",    new[] { "Name" },           "IX_Departments_UniversityId_Name", "`UniversityId`, `Name`"),
+            ("Courses",        new[] { "Name" },           "IX_Courses_UniversityId_Name",   "`UniversityId`, `Name`"),
+            ("Subjects",       new[] { "SubName" },        "IX_Subjects_SubName",            "`SubName`"),
+            ("Subjects",       new[] { "SubCode" },        "IX_Subjects_SubCode",            "`SubCode`"),
+            ("Sessions",       new[] { "SessionName" },    "IX_Sessions_SessionName",        "`SessionName`"),
+            ("Projects",       new[] { "ProjectName" },    "IX_Projects_UniversityId_ProjectName", "`UniversityId`, `ProjectName`"),
+            ("Papers",         new[] { "PaperName" },      "IX_Papers_PaperName_UniversityId", "`PaperName`, `UniversityId`"),
+            ("questiontypes",  new[] { "Questiontype" },   "IX_questiontypes_Questiontype",  "`Questiontype`"),
+        };
+        foreach (var spec in uniqueSpecs)
+        {
+            try
+            {
+                foreach (var col in spec.VarcharCols)
+                {
+                    cmd.CommandText = $@"
+                        SELECT DATA_TYPE
+                        FROM INFORMATION_SCHEMA.COLUMNS
+                        WHERE TABLE_SCHEMA = DATABASE()
+                          AND TABLE_NAME = '{spec.Table}'
+                          AND COLUMN_NAME = '{col}';";
+                    var dataType = cmd.ExecuteScalar()?.ToString();
+                    if (!string.IsNullOrEmpty(dataType) && !dataType.Equals("varchar", StringComparison.OrdinalIgnoreCase))
+                    {
+                        cmd.CommandText = $"ALTER TABLE `{spec.Table}` MODIFY COLUMN `{col}` varchar(255) NOT NULL;";
+                        cmd.ExecuteNonQuery();
+                    }
+                }
+
+                cmd.CommandText = $@"
+                    SELECT COUNT(*)
+                    FROM INFORMATION_SCHEMA.STATISTICS
+                    WHERE TABLE_SCHEMA = DATABASE()
+                      AND TABLE_NAME = '{spec.Table}'
+                      AND INDEX_NAME = '{spec.IndexName}'
+                      AND NON_UNIQUE = 0;";
+                var idxCount = Convert.ToInt32(cmd.ExecuteScalar());
+                if (idxCount == 0)
+                {
+                    cmd.CommandText = $"CREATE UNIQUE INDEX `{spec.IndexName}` ON `{spec.Table}` ({spec.IndexCols});";
+                    cmd.ExecuteNonQuery();
+                }
+            }
+            catch (Exception idxEx)
+            {
+                logger?.LogWarning(idxEx, "Could not enforce unique index {IndexName} on {Table} (check for legacy duplicate rows).", spec.IndexName, spec.Table);
+            }
+        }
+
+        // Ensure at most one session is active if legacy data had multiple active sessions
+        try
+        {
+            cmd.CommandText = "SELECT COUNT(*) FROM `Sessions` WHERE `IsActive` = 1;";
+            var activeCount = Convert.ToInt32(cmd.ExecuteScalar());
+            if (activeCount > 1)
+            {
+                cmd.CommandText = @"
+                    UPDATE `Sessions`
+                    SET `IsActive` = 0
+                    WHERE `IsActive` = 1
+                      AND `SessionId` <> (
+                          SELECT keep_id FROM (SELECT MAX(`SessionId`) AS keep_id FROM `Sessions` WHERE `IsActive` = 1) t
+                      );";
+                cmd.ExecuteNonQuery();
+            }
+        }
+        catch (Exception sesEx)
+        {
+            logger?.LogWarning(sesEx, "Failed to normalize active sessions on startup");
+        }
     }
     catch (Exception ex)
     {
         var logger = scope.ServiceProvider.GetService<ILogger<Program>>();
-        logger?.LogWarning(ex, "Failed to ensure Part column on QuestionMasters table");
+        logger?.LogWarning(ex, "Failed to ensure schema updates on startup");
     }
 }
 

@@ -9,6 +9,9 @@ import message from '../services/messageService';
 import { useTable } from '../services/tableService';
 import TablePagination from '../components/TablePagination';
 import ColumnFilter from '../components/ColumnFilter';
+import MasterImportModal from '../components/MasterImportModal';
+import { MASTER_TEMPLATES } from '../constants/masterTemplates';
+import { downloadMasterExcelTemplate } from '../utils/masterExcel';
 
 export default function SectionMasterManagement() {
   const { userType, hasPermission } = useAuth();
@@ -20,6 +23,7 @@ export default function SectionMasterManagement() {
 
   // Create New Batch Modal state
   const [showCreateBatchModal, setShowCreateBatchModal] = useState(false);
+  const [showImportModal, setShowImportModal] = useState(false);
   const [modalBatchId, setModalBatchId] = useState(0);
   const [deletedSectionIds, setDeletedSectionIds] = useState([]);
   const [newBatchSections, setNewBatchSections] = useState([]);
@@ -1036,6 +1040,11 @@ export default function SectionMasterManagement() {
       search,
       setSearch,
       searchPlaceholder: 'Search section name, description, batch ID…',
+      onDownloadTemplate: canManage ? () => {
+        downloadMasterExcelTemplate(MASTER_TEMPLATES.sectionMasters);
+        message.success('Downloaded section masters template.');
+      } : undefined,
+      onOpenImport: canManage ? () => setShowImportModal(true) : undefined,
       actionLabel: canManage ? 'Create Batch Sections' : undefined,
       onAction: canManage ? openCreateBatchModal : undefined,
       count: totalCount,
@@ -1180,6 +1189,17 @@ export default function SectionMasterManagement() {
 
   return (
     <div className="w-full flex items-start gap-4">
+      <MasterImportModal
+        isOpen={showImportModal}
+        onClose={() => setShowImportModal(false)}
+        title="Import Section Masters from Excel"
+        templateConfig={MASTER_TEMPLATES.sectionMasters}
+        onImportRows={(rows) => sectionService.bulkImportSectionMasters(rows)}
+        onSuccess={() => {
+          refreshTable();
+          loadAllBatches();
+        }}
+      />
       {/* Main Table Section - Height according to content */}
       <div className={`bg-white rounded-xl border border-gray-100 shadow-sm overflow-hidden transition-all ${previewBatchId ? 'flex-1' : 'w-full'}`}>
         <UniversityConfigTabBar />

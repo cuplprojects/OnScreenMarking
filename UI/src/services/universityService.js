@@ -61,6 +61,13 @@ const universityService = {
     params.push(`take=${take}`);
     url += params.join('&');
     return apiCall(url);
+  },
+
+  bulkImportUniversities: async (items) => {
+    return apiCall('/universities/bulk-import', {
+      method: 'POST',
+      body: JSON.stringify({ items })
+    });
   }
 };
 

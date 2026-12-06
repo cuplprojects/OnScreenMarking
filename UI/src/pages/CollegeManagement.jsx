@@ -6,6 +6,9 @@ import message from '../services/messageService';
 import { useTable } from '../services/tableService';
 import TablePagination from '../components/TablePagination';
 import ColumnFilter from '../components/ColumnFilter';
+import MasterImportModal from '../components/MasterImportModal';
+import { MASTER_TEMPLATES } from '../constants/masterTemplates';
+import { downloadMasterExcelTemplate } from '../utils/masterExcel';
 
 export default function CollegeManagement() {
   const { hasPermission } = useAuth();
@@ -108,10 +111,10 @@ export default function CollegeManagement() {
     setShowFormModal(false);
   };
 
-  // CSV Import handlers
+  // Excel Import handlers
   const handleDownloadTemplate = () => {
-    const url = collegeService.getTemplateUrl();
-    window.open(url, '_blank');
+    downloadMasterExcelTemplate(MASTER_TEMPLATES.colleges);
+    message.success('Downloaded colleges template.');
   };
 
   const handleFileChange = (e) => {
@@ -191,13 +194,23 @@ export default function CollegeManagement() {
               </div>
 
               {hasPermission('CREATE_COLLEGE') && (
-                <button
-                  onClick={() => setShowImportModal(true)}
-                  className="flex items-center gap-1.5 px-4 py-2 bg-gray-100 hover:bg-gray-200 text-gray-700 border border-gray-200 rounded-md font-bold text-[10px] uppercase tracking-wider transition-all shadow-sm hover:shadow shrink-0 cursor-pointer"
-                >
-                  <Upload size={13} />
-                  <span>Upload CSV</span>
-                </button>
+                <>
+                  <button
+                    type="button"
+                    onClick={handleDownloadTemplate}
+                    className="flex items-center gap-1.5 px-3 py-2 bg-gray-100 hover:bg-gray-200 text-gray-700 border border-gray-200 rounded-md font-bold text-[10px] uppercase tracking-wider transition-all shadow-sm hover:shadow shrink-0 cursor-pointer"
+                  >
+                    <Download size={13} />
+                    <span>Template</span>
+                  </button>
+                  <button
+                    onClick={() => setShowImportModal(true)}
+                    className="flex items-center gap-1.5 px-3 py-2 bg-gray-100 hover:bg-gray-200 text-gray-700 border border-gray-200 rounded-md font-bold text-[10px] uppercase tracking-wider transition-all shadow-sm hover:shadow shrink-0 cursor-pointer"
+                  >
+                    <Upload size={13} />
+                    <span>Import Excel</span>
+                  </button>
+                </>
               )}
 
               {hasPermission('CREATE_COLLEGE') && (
@@ -431,132 +444,15 @@ export default function CollegeManagement() {
         </div>
       )}
 
-      {/* CSV Import Modal */}
-      {showImportModal && (
-        <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4 select-none">
-          <div className="bg-white rounded-2xl max-w-2xl w-full max-h-[90vh] overflow-hidden border border-gray-100 shadow-2xl flex flex-col animate-scale-up">
-            
-            {/* Modal Header */}
-            <div className="p-5 border-b border-gray-100 flex justify-between items-center bg-gray-50">
-              <div>
-                <h3 className="text-lg font-black text-gray-900 tracking-tight leading-none">
-                  Bulk College Import
-                </h3>
-              </div>
-              <button 
-                onClick={handleCloseImportModal}
-                className="p-1.5 bg-white hover:bg-gray-100 border border-gray-200 text-gray-500 rounded-md transition cursor-pointer"
-              >
-                <X size={18} />
-              </button>
-            </div>
-            
-            {/* Modal Content */}
-            <div className="flex-1 overflow-y-auto space-y-6 p-4 md:p-6">
-              {/* Download Template Section */}
-              <div className="flex items-center justify-between p-4 bg-teal-50 border border-teal-100 rounded-xl">
-                <div className="flex items-center gap-3">
-                  <div className="w-10 h-10 bg-teal-100 rounded-xl flex items-center justify-center">
-                    <Download size={18} className="text-teal-700" />
-                  </div>
-                  <div>
-                    <p className="font-bold text-sm text-gray-900">Download CSV Template</p>
-                    <p className="text-xs text-gray-500">Use this template to format your data</p>
-                  </div>
-                </div>
-                <button
-                  onClick={handleDownloadTemplate}
-                  className="px-4 py-2 bg-teal-700 hover:bg-teal-800 text-white rounded-md font-bold text-xs uppercase tracking-wider transition shadow-sm cursor-pointer"
-                >
-                  Download
-                </button>
-              </div>
-
-              {/* Upload Form */}
-              <form id="import-form" onSubmit={handleImportSubmit} className="space-y-4">
-                <div>
-                  <label className="block text-[10px] font-black uppercase tracking-wider text-gray-500 mb-2">
-                    Select CSV File
-                  </label>
-                  <div className="relative">
-                    <input
-                      type="file"
-                      ref={fileInputRef}
-                      accept=".csv"
-                      onChange={handleFileChange}
-                      className="w-full px-4 py-3 bg-gray-50/50 border-2 border-dashed border-gray-200 rounded-xl text-sm font-semibold text-gray-800 file:mr-4 file:py-2 file:px-4 file:rounded-lg file:border-0 file:text-xs file:font-bold file:bg-teal-50 file:text-teal-700 hover:file:bg-teal-100 file:cursor-pointer cursor-pointer focus:outline-none focus:ring-2 focus:ring-teal-500/20 focus:border-teal-500 transition-all"
-                    />
-                  </div>
-                  {importFile && (
-                    <p className="mt-2 text-xs text-gray-600 font-semibold flex items-center gap-2">
-                      <span className="w-2 h-2 bg-teal-500 rounded-full"></span>
-                      Selected: {importFile.name}
-                    </p>
-                  )}
-                </div>
-
-                {/* Import Results */}
-                {importResults && (
-                  <div className="p-4 rounded-xl bg-gray-50/50 border border-gray-200 space-y-3">
-                    <h4 className="font-extrabold text-[10px] text-gray-500 uppercase tracking-wide">Import Results</h4>
-                    <div className="grid gap-3 grid-cols-1 md:grid-cols-2">
-                      <div className="p-3 bg-emerald-50 border border-emerald-100 text-emerald-700 rounded-xl text-center">
-                         <div className="text-2xl font-black">{importResults.importedCount}</div>
-                         <div className="text-[10px] font-bold uppercase tracking-wider">Imported</div>
-                      </div>
-                      <div className="p-3 bg-rose-50 border border-rose-100 text-rose-700 rounded-xl text-center">
-                         <div className="text-2xl font-black">{importResults.failedCount}</div>
-                         <div className="text-[10px] font-bold uppercase tracking-wider">Failed</div>
-                      </div>
-                    </div>
-                    
-                    {importResults.errors && importResults.errors.length > 0 && (
-                      <div className="space-y-2 mt-4">
-                        <p className="text-[10px] font-bold text-gray-500 uppercase tracking-wide">Error Details:</p>
-                        <div className="max-h-32 overflow-y-auto border border-rose-200 rounded-xl bg-rose-50/50 p-3 space-y-1">
-                          {importResults.errors.map((err, i) => (
-                            <div key={i} className="text-[11px] text-rose-700 font-medium">• {err}</div>
-                          ))}
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                )}
-              </form>
-
-              {/* Instructions */}
-              <div className="p-4 bg-blue-50 border border-blue-100 rounded-xl">
-                <p className="text-[10px] font-bold text-blue-900 mb-2 uppercase tracking-wide">Import Instructions:</p>
-                <ul className="space-y-1 text-xs text-blue-800 font-medium list-disc list-inside">
-                  <li>Download the CSV template first</li>
-                  <li>Fill in the college details (Name and Code are required)</li>
-                  <li>Ensure College Codes are unique</li>
-                  <li>Save as CSV format and upload</li>
-                </ul>
-              </div>
-            </div>
-            
-            {/* Footer Buttons */}
-            <div className="p-4 border-t border-gray-100 flex items-center justify-end gap-3 bg-gray-50">
-              <button
-                type="button"
-                onClick={handleCloseImportModal}
-                className="px-4 py-2 bg-white border border-gray-200 hover:bg-gray-100 text-gray-700 rounded-md font-bold text-xs cursor-pointer transition"
-              >
-                Close
-              </button>
-              <button
-                type="submit"
-                form="import-form"
-                disabled={importLoading || !importFile}
-                className="px-5 py-2 bg-teal-700 hover:bg-teal-800 text-white rounded-md font-bold text-xs cursor-pointer shadow transition disabled:opacity-50"
-              >
-                {importLoading ? 'Importing...' : 'Import'}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      {/* Excel Import Modal */}
+      <MasterImportModal
+        isOpen={showImportModal}
+        onClose={handleCloseImportModal}
+        title="Import Colleges from Excel"
+        templateConfig={MASTER_TEMPLATES.colleges}
+        onImportRows={(rows) => collegeService.bulkImportColleges(rows)}
+        onSuccess={refreshColleges}
+      />
     </div>
   );
 }

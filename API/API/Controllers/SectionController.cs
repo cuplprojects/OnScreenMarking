@@ -2308,6 +2308,130 @@ namespace API.Controllers
                 return StatusCode(500, new { success = false, message = "An unexpected error occurred while processing your request." });
             }
         }
+
+        [HttpPost("Masters/bulk-import")]
+        [RequirePermission("MANAGE_SECTIONS")]
+        public async Task<IActionResult> BulkImportSectionMasters([FromBody] SectionMasterBulkImportDto dto)
+        {
+            try
+            {
+                if (dto?.Items == null || dto.Items.Count == 0)
+                    return BadRequest(new { success = false, message = "No rows found in uploaded file." });
+
+                int nextBatchId = (await _context.SectionMasters.MaxAsync(sm => (int?)sm.BatchId) ?? 0) + 1;
+                var grouped = new Dictionary<string, List<(int RowNo, SectionMasterImportItem Item)>>(StringComparer.OrdinalIgnoreCase);
+                var errors = new List<string>();
+
+                for (int i = 0; i < dto.Items.Count; i++)
+                {
+                    int rowNo = i + 2;
+                    var item = dto.Items[i];
+                    var batchKey = string.IsNullOrWhiteSpace(item.BatchKey) ? $"ROW_{rowNo}" : item.BatchKey.Trim();
+                    var secName = item.SectionName?.Trim() ?? "";
+                    if (string.IsNullOrWhiteSpace(secName))
+                    {
+                        errors.Add($"Row {rowNo}: SectionName is required.");
+                        continue;
+                    }
+                    int startQ = item.StartQuestion ?? 0;
+                    int endQ = item.EndQuestion ?? 0;
+                    decimal marks = item.TotalMarks ?? 0;
+                    if (startQ <= 0 || endQ < startQ || marks <= 0)
+                    {
+                        errors.Add($"Row {rowNo}: Valid StartQuestion, EndQuestion (>= StartQuestion), and TotalMarks (> 0) are required.");
+                        continue;
+                    }
+
+                    if (!grouped.ContainsKey(batchKey))
+                        grouped[batchKey] = new List<(int, SectionMasterImportItem)>();
+                    grouped[batchKey].Add((rowNo, item));
+                }
+
+                int importedCount = 0;
+                foreach (var kv in grouped)
+                {
+                    var rows = kv.Value;
+                    var seenNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    var batchMasters = new List<SectionMaster>();
+                    bool hasDup = false;
+
+                    foreach (var (rowNo, item) in rows)
+                    {
+                        var secName = item.SectionName!.Trim();
+                        if (!seenNames.Add(secName))
+                        {
+                            errors.Add($"Row {rowNo}: Duplicate SectionName '{secName}' inside BatchKey '{kv.Key}'.");
+                            hasDup = true;
+                            continue;
+                        }
+
+                        int startQ = item.StartQuestion!.Value;
+                        int endQ = item.EndQuestion!.Value;
+                        int totalQ = endQ - startQ + 1;
+                        int maxAttempt = item.MaxQuestionsToAttempt.HasValue && item.MaxQuestionsToAttempt.Value > 0
+                            ? Math.Min(item.MaxQuestionsToAttempt.Value, totalQ)
+                            : totalQ;
+
+                        batchMasters.Add(new SectionMaster
+                        {
+                            BatchId = nextBatchId,
+                            Name = secName,
+                            Description = item.Description?.Trim() ?? "",
+                            StartQuestion = startQ,
+                            EndQuestion = endQ,
+                            TotalQuestions = totalQ,
+                            TotalMarks = Math.Round(item.TotalMarks!.Value, 2, MidpointRounding.AwayFromZero),
+                            MaxQuestionsToAttempt = maxAttempt,
+                            CreatedAt = DateTime.UtcNow
+                        });
+                    }
+
+                    if (hasDup && batchMasters.Count == 0) continue;
+                    if (batchMasters.Count == 0) continue;
+
+                    _context.SectionMasters.AddRange(batchMasters);
+
+                    foreach (var sm in batchMasters)
+                    {
+                        var matchingRow = rows.First(r => r.Item.SectionName!.Trim().Equals(sm.Name, StringComparison.OrdinalIgnoreCase)).Item;
+                        var (qTypeId, _) = await ResolveQuestionTypeAsync(null, matchingRow.QuestionType);
+                        decimal perQ = sm.TotalQuestions > 0 ? Math.Round(sm.TotalMarks / sm.TotalQuestions, 2, MidpointRounding.AwayFromZero) : 0;
+                        for (int qNo = sm.StartQuestion; qNo <= sm.EndQuestion; qNo++)
+                        {
+                            _context.QuestionMasters.Add(new QuestionMaster
+                            {
+                                BatchId = nextBatchId,
+                                Section = sm.Name,
+                                Question = qNo.ToString(),
+                                Marks = perQ,
+                                QuestionTypeId = qTypeId,
+                                Status = true,
+                                CreatedAt = DateTime.UtcNow
+                            });
+                        }
+                    }
+
+                    importedCount += batchMasters.Count;
+                    nextBatchId++;
+                }
+
+                if (importedCount > 0)
+                    await _context.SaveChangesAsync();
+
+                return Ok(new
+                {
+                    success = true,
+                    importedCount,
+                    failedCount = errors.Count,
+                    errors,
+                    message = $"Imported {importedCount} section(s). Failed rows: {errors.Count}"
+                });
+            }
+            catch (Exception ex)
+            {
+                return StatusCode(500, new { success = false, message = "An unexpected error occurred while importing section masters." });
+            }
+        }
     }
 
     public class SavePaperMasterSectionsRequest

@@ -30,6 +30,13 @@ const sessionService = {
       method: 'PUT',
       body: JSON.stringify(sessionData)
     });
+  },
+
+  bulkImportSessions: async (items) => {
+    return apiCall('/session/bulk-import', {
+      method: 'POST',
+      body: JSON.stringify({ items })
+    });
   }
 };
 

@@ -115,6 +115,9 @@ namespace API.Data
             // University configuration
             modelBuilder.Entity<University>()
                 .HasKey(u => u.UniversityId);
+            modelBuilder.Entity<University>()
+                .HasIndex(u => u.UniversityName)
+                .IsUnique();
             modelBuilder.Entity<AssignmentType>()
                 .HasOne(at => at.University)
                 .WithMany(u => u.AssignmentTypes)
@@ -139,6 +142,12 @@ namespace API.Data
             // College configuration
             modelBuilder.Entity<College>()
                 .HasKey(c => c.Id);
+            modelBuilder.Entity<College>()
+                .HasIndex(c => c.CollegeName)
+                .IsUnique();
+            modelBuilder.Entity<College>()
+                .HasIndex(c => c.CollegeCode)
+                .IsUnique();
 
             // Department configuration
             modelBuilder.Entity<Department>()
@@ -150,6 +159,9 @@ namespace API.Data
             // Courses configuration
             modelBuilder.Entity<Courses>()
                 .HasKey(c => c.Id);
+            modelBuilder.Entity<Courses>()
+                .HasIndex(c => new { c.UniversityId, c.Name })
+                .IsUnique();
 
             // DepartmentCourse configuration
             modelBuilder.Entity<DepartmentCourse>()
@@ -216,6 +228,9 @@ namespace API.Data
             modelBuilder.Entity<Session>()
                 .HasKey(s => s.SessionId);
             modelBuilder.Entity<Session>()
+                .HasIndex(s => s.SessionName)
+                .IsUnique();
+            modelBuilder.Entity<Session>()
                 .HasMany(s => s.Projects)
                 .WithOne(p => p.Session)
                 .HasForeignKey(p => p.SessionId)
@@ -225,6 +240,9 @@ namespace API.Data
             modelBuilder.Entity<Project>()
                 .HasKey(p => p.ProjectId);
             modelBuilder.Entity<Project>()
+                .HasIndex(p => new { p.UniversityId, p.ProjectName })
+                .IsUnique();
+            modelBuilder.Entity<Project>()
                 .HasMany(p => p.ProjectPapers)
                 .WithOne(pp => pp.Project)
                 .HasForeignKey(pp => pp.ProjectId)
@@ -233,6 +251,12 @@ namespace API.Data
             // Subject configuration
             modelBuilder.Entity<Subject>()
                 .HasKey(s => s.SubjectId);
+            modelBuilder.Entity<Subject>()
+                .HasIndex(s => s.SubName)
+                .IsUnique();
+            modelBuilder.Entity<Subject>()
+                .HasIndex(s => s.SubCode)
+                .IsUnique();
             modelBuilder.Entity<DepartmentSubject>()
                 .HasOne(ds => ds.Department)
                 .WithMany(d => d.DepartmentSubjects)
@@ -260,6 +284,9 @@ namespace API.Data
                 .HasKey(p => p.PaperId);
             modelBuilder.Entity<Paper>()
                 .HasIndex(p => new { p.PaperCode, p.UniversityId })
+                .IsUnique();
+            modelBuilder.Entity<Paper>()
+                .HasIndex(p => new { p.PaperName, p.UniversityId })
                 .IsUnique();
             modelBuilder.Entity<Paper>()
                 .HasMany(p => p.ProjectPapers)
@@ -516,6 +543,9 @@ namespace API.Data
             // QuestionType configuration
             modelBuilder.Entity<QuestionType>()
                 .HasKey(qt => qt.QuestionTypeId);
+            modelBuilder.Entity<QuestionType>()
+                .HasIndex(qt => qt.QuestionTypeName)
+                .IsUnique();
 
             // TemplateConfiguration configuration
             modelBuilder.Entity<TemplateConfiguration>()

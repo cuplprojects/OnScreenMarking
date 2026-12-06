@@ -828,16 +828,42 @@ namespace API.Controllers
                     });
                 }
 
-                // Check duplicate paper code
-                if (await _context.Papers
-                    .AnyAsync(p => p.PaperCode == paperDto.PaperCode))
+                if (string.IsNullOrWhiteSpace(paperDto.PaperCode) || string.IsNullOrWhiteSpace(paperDto.PaperName))
                 {
                     return BadRequest(new
                     {
                         success = false,
-                        message = "Paper code already exists"
+                        message = "Paper code and paper name are required"
                     });
                 }
+
+                var trimmedCode = paperDto.PaperCode.Trim();
+                var trimmedName = paperDto.PaperName.Trim();
+
+                // Check duplicate paper code
+                if (await _context.Papers
+                    .AnyAsync(p => p.UniversityId == resolvedUniversityId && p.PaperCode.ToLower() == trimmedCode.ToLower()))
+                {
+                    return BadRequest(new
+                    {
+                        success = false,
+                        message = $"Paper code '{trimmedCode}' already exists"
+                    });
+                }
+
+                // Check duplicate paper name
+                if (await _context.Papers
+                    .AnyAsync(p => p.UniversityId == resolvedUniversityId && p.PaperName.ToLower() == trimmedName.ToLower()))
+                {
+                    return BadRequest(new
+                    {
+                        success = false,
+                        message = $"Paper name '{trimmedName}' already exists"
+                    });
+                }
+
+                paperDto.PaperCode = trimmedCode;
+                paperDto.PaperName = trimmedName;
 
                 // If master sections provided, validate that their total questions matches paper total questions
                 if (paperDto.MasterSectionIds != null && paperDto.MasterSectionIds.Any())
@@ -1228,8 +1254,31 @@ namespace API.Controllers
                     }
                 }
 
-                if (!string.IsNullOrEmpty(paperDto.PaperCode)) paper.PaperCode = paperDto.PaperCode;
-                paper.PaperName = paperDto.PaperName;
+                if (string.IsNullOrWhiteSpace(paperDto.PaperName))
+                {
+                    return BadRequest(new { success = false, message = "Paper name is required" });
+                }
+
+                int? targetUniId = (paperDto.UniversityId.HasValue && paperDto.UniversityId.Value > 0)
+                    ? paperDto.UniversityId.Value
+                    : paper.UniversityId;
+
+                var trimmedName = paperDto.PaperName.Trim();
+                if (await _context.Papers.AnyAsync(p => p.PaperId != id && p.UniversityId == targetUniId && p.PaperName.ToLower() == trimmedName.ToLower()))
+                {
+                    return BadRequest(new { success = false, message = $"Paper name '{trimmedName}' already exists" });
+                }
+
+                if (!string.IsNullOrWhiteSpace(paperDto.PaperCode))
+                {
+                    var trimmedCode = paperDto.PaperCode.Trim();
+                    if (await _context.Papers.AnyAsync(p => p.PaperId != id && p.UniversityId == targetUniId && p.PaperCode.ToLower() == trimmedCode.ToLower()))
+                    {
+                        return BadRequest(new { success = false, message = $"Paper code '{trimmedCode}' already exists" });
+                    }
+                    paper.PaperCode = trimmedCode;
+                }
+                paper.PaperName = trimmedName;
                 paper.PaperNumber = paperDto.PaperNumber;
                 paper.MaxMarks = Math.Round(paperDto.MaxMarks, 2, MidpointRounding.AwayFromZero);
                 paper.TotalQuestions = paperDto.TotalQuestions;
@@ -1759,6 +1808,176 @@ namespace API.Controllers
             catch (Exception ex)
             {
                 return StatusCode(500, new { success = false, message = "An unexpected error occurred while processing your request." });
+            }
+        }
+
+        [HttpPost("bulk-import")]
+        [RequirePermission("CREATE_PAPER")]
+        public async Task<IActionResult> BulkImportPapers([FromBody] PaperBulkImportDto dto)
+        {
+            try
+            {
+                if (dto == null || !dto.UniversityId.HasValue || dto.UniversityId.Value <= 0)
+                    return BadRequest(new { success = false, message = "University ID is required." });
+
+                if (dto.Items == null || dto.Items.Count == 0)
+                    return BadRequest(new { success = false, message = "No rows found in uploaded file." });
+
+                int universityId = dto.UniversityId.Value;
+                var existingPapers = await _context.Papers
+                    .Where(p => p.UniversityId == universityId)
+                    .Select(p => new { p.PaperCode, p.PaperName })
+                    .ToListAsync();
+                var existingCodes = existingPapers.Select(p => p.PaperCode.Trim().ToLower()).ToHashSet();
+                var existingNames = existingPapers.Select(p => p.PaperName.Trim().ToLower()).ToHashSet();
+
+                var subjects = await _context.Subjects
+                    .Where(s => s.UniversityId == universityId)
+                    .ToListAsync();
+
+                var sectionMasters = await _context.SectionMasters.ToListAsync();
+
+                var batchCodes = new HashSet<string>();
+                var batchNames = new HashSet<string>();
+                var pending = new List<(Paper Paper, List<int> SubjectIds, int? BatchId)>();
+                var errors = new List<string>();
+
+                for (int i = 0; i < dto.Items.Count; i++)
+                {
+                    int rowNo = i + 2;
+                    var item = dto.Items[i];
+                    var code = item.PaperCode?.Trim() ?? "";
+                    var name = item.PaperName?.Trim() ?? "";
+                    if (string.IsNullOrWhiteSpace(code) || string.IsNullOrWhiteSpace(name))
+                    {
+                        errors.Add($"Row {rowNo}: PaperCode and PaperName are required.");
+                        continue;
+                    }
+
+                    decimal maxMarks = item.MaxMarks ?? 0;
+                    int totalQ = item.TotalQuestions ?? 0;
+                    if (maxMarks <= 0 || totalQ <= 0)
+                    {
+                        errors.Add($"Row {rowNo}: MaxMarks and TotalQuestions must be greater than 0.");
+                        continue;
+                    }
+
+                    var codeKey = code.ToLower();
+                    var nameKey = name.ToLower();
+                    if (existingCodes.Contains(codeKey) || batchCodes.Contains(codeKey))
+                    {
+                        errors.Add($"Row {rowNo}: PaperCode '{code}' already exists.");
+                        continue;
+                    }
+                    if (existingNames.Contains(nameKey) || batchNames.Contains(nameKey))
+                    {
+                        errors.Add($"Row {rowNo}: PaperName '{name}' already exists.");
+                        continue;
+                    }
+
+                    var subIds = new List<int>();
+                    if (!string.IsNullOrWhiteSpace(item.SubjectCodes))
+                    {
+                        var tokens = item.SubjectCodes.Split(new[] { ',', ';' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+                        foreach (var tok in tokens)
+                        {
+                            var sub = subjects.FirstOrDefault(s =>
+                                s.SubCode.Equals(tok, StringComparison.OrdinalIgnoreCase) ||
+                                s.SubName.Equals(tok, StringComparison.OrdinalIgnoreCase));
+                            if (sub != null && !subIds.Contains(sub.SubjectId))
+                                subIds.Add(sub.SubjectId);
+                        }
+                    }
+
+                    if (subIds.Count == 0)
+                    {
+                        errors.Add($"Row {rowNo}: At least one valid Subject code/name from this university is required in SubjectCodes.");
+                        continue;
+                    }
+
+                    int? batchId = (item.SectionBatchId.HasValue && item.SectionBatchId.Value > 0)
+                        ? item.SectionBatchId.Value
+                        : null;
+                    if (batchId.HasValue)
+                    {
+                        var batchSecs = sectionMasters.Where(sm => sm.BatchId == batchId.Value).ToList();
+                        if (!batchSecs.Any())
+                        {
+                            errors.Add($"Row {rowNo}: SectionBatchId '{batchId.Value}' not found.");
+                            continue;
+                        }
+                        int sumQ = batchSecs.Sum(sm => sm.TotalQuestions);
+                        decimal sumM = batchSecs.Sum(sm => sm.TotalMarks);
+                        if (sumQ != totalQ)
+                        {
+                            errors.Add($"Row {rowNo}: TotalQuestions ({totalQ}) must match Batch #{batchId.Value} total questions ({sumQ}).");
+                            continue;
+                        }
+                        if (sumM > maxMarks)
+                        {
+                            errors.Add($"Row {rowNo}: MaxMarks ({maxMarks}) cannot be less than Batch #{batchId.Value} total marks ({sumM}).");
+                            continue;
+                        }
+                    }
+
+                    batchCodes.Add(codeKey);
+                    batchNames.Add(nameKey);
+                    var paper = new Paper
+                    {
+                        PaperCode = code,
+                        PaperName = name,
+                        PaperNumber = item.PaperNumber.HasValue && item.PaperNumber.Value > 0 ? item.PaperNumber.Value : 1,
+                        MaxMarks = Math.Round(maxMarks, 2, MidpointRounding.AwayFromZero),
+                        TotalQuestions = totalQ,
+                        Description = item.Description?.Trim(),
+                        UniversityId = universityId,
+                        BatchId = batchId,
+                        IsActive = item.IsActive ?? true,
+                        CreatedAt = DateTime.UtcNow,
+                        UpdatedAt = DateTime.UtcNow
+                    };
+                    _context.Papers.Add(paper);
+                    pending.Add((paper, subIds, batchId));
+                }
+
+                if (pending.Count > 0)
+                {
+                    await _context.SaveChangesAsync();
+                    foreach (var entry in pending)
+                    {
+                        foreach (var sid in entry.SubjectIds)
+                        {
+                            _context.SubjectPapers.Add(new SubjectPaper
+                            {
+                                PaperId = entry.Paper.PaperId,
+                                SubjectId = sid
+                            });
+                        }
+                        if (entry.BatchId.HasValue)
+                        {
+                            _context.PaperSectionMasters.Add(new PaperSectionMaster
+                            {
+                                PaperId = entry.Paper.PaperId,
+                                BatchId = entry.BatchId.Value,
+                                CreatedAt = DateTime.UtcNow
+                            });
+                        }
+                    }
+                    await _context.SaveChangesAsync();
+                }
+
+                return Ok(new
+                {
+                    success = true,
+                    importedCount = pending.Count,
+                    failedCount = errors.Count,
+                    errors,
+                    message = $"Imported {pending.Count} papers. Failed rows: {errors.Count}"
+                });
+            }
+            catch (Exception ex)
+            {
+                return StatusCode(500, new { success = false, message = "An unexpected error occurred while importing papers." });
             }
         }
     }

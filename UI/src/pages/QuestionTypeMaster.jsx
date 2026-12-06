@@ -1,9 +1,12 @@
 import React, { useState, useEffect } from 'react';
-import { Plus, Trash2, Layers, X } from 'lucide-react';
+import { Plus, Trash2, Layers, X, Download, Upload } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { questionTypeService } from '../services';
 import { useBreadcrumb } from '../context/BreadcrumbContext';
 import message from '../services/messageService';
+import MasterImportModal from '../components/MasterImportModal';
+import { MASTER_TEMPLATES } from '../constants/masterTemplates';
+import { downloadMasterExcelTemplate } from '../utils/masterExcel';
 
 export default function QuestionTypeMaster() {
   const { userType, hasPermission } = useAuth();
@@ -11,6 +14,7 @@ export default function QuestionTypeMaster() {
   
   const [questionTypes, setQuestionTypes] = useState([]);
   const [showForm, setShowForm] = useState(false);
+  const [showImportModal, setShowImportModal] = useState(false);
   const [formData, setFormData] = useState({
     questionTypeName: ''
   });
@@ -96,17 +100,38 @@ export default function QuestionTypeMaster() {
               <p className="text-xs text-gray-500 mt-1">Define question type tags for section setup (e.g. MCQ, SA, LA)</p>
             </div>
             {hasPermission('MANAGE_QUESTIONS') && (
-              <button
-                onClick={() => setShowForm(!showForm)}
-                className={`flex items-center gap-1.5 px-4 py-2 rounded-md font-bold text-[10px] uppercase tracking-wider transition-all shadow-sm hover:shadow shrink-0 cursor-pointer ${
-                  showForm 
-                    ? 'bg-gray-100 text-gray-700 hover:bg-gray-200 border border-gray-200' 
-                    : 'bg-teal-700 hover:bg-teal-800 text-white'
-                }`}
-              >
-                <Plus size={13} className={showForm ? 'rotate-45 transition-transform' : 'transition-transform'} />
-                <span>{showForm ? 'Cancel' : 'Add Type'}</span>
-              </button>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    downloadMasterExcelTemplate(MASTER_TEMPLATES.questionTypes);
+                    message.success('Downloaded question types template.');
+                  }}
+                  className="flex items-center gap-1.5 px-3 py-2 bg-gray-100 hover:bg-gray-200 text-gray-700 border border-gray-200 rounded-md font-bold text-[10px] uppercase tracking-wider transition-all shadow-sm shrink-0 cursor-pointer"
+                >
+                  <Download size={13} />
+                  <span>Template</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowImportModal(true)}
+                  className="flex items-center gap-1.5 px-3 py-2 bg-gray-100 hover:bg-gray-200 text-gray-700 border border-gray-200 rounded-md font-bold text-[10px] uppercase tracking-wider transition-all shadow-sm shrink-0 cursor-pointer"
+                >
+                  <Upload size={13} />
+                  <span>Import Excel</span>
+                </button>
+                <button
+                  onClick={() => setShowForm(!showForm)}
+                  className={`flex items-center gap-1.5 px-4 py-2 rounded-md font-bold text-[10px] uppercase tracking-wider transition-all shadow-sm hover:shadow shrink-0 cursor-pointer ${
+                    showForm 
+                      ? 'bg-gray-100 text-gray-700 hover:bg-gray-200 border border-gray-200' 
+                      : 'bg-teal-700 hover:bg-teal-800 text-white'
+                  }`}
+                >
+                  <Plus size={13} className={showForm ? 'rotate-45 transition-transform' : 'transition-transform'} />
+                  <span>{showForm ? 'Cancel' : 'Add Type'}</span>
+                </button>
+              </div>
             )}
           </div>
         </div>
@@ -217,6 +242,15 @@ export default function QuestionTypeMaster() {
           </div>
         </div>
       )}
+
+      <MasterImportModal
+        isOpen={showImportModal}
+        onClose={() => setShowImportModal(false)}
+        title="Import Question Types from Excel"
+        templateConfig={MASTER_TEMPLATES.questionTypes}
+        onImportRows={(rows) => questionTypeService.bulkImportQuestionTypes(rows)}
+        onSuccess={fetchQuestionTypes}
+      />
     </div>
   );
 }

@@ -137,7 +137,7 @@ namespace API.Controllers
         {
             try
             {
-                if (string.IsNullOrEmpty(projectDto.ProjectName))
+                if (string.IsNullOrWhiteSpace(projectDto.ProjectName))
                     return BadRequest(new { success = false, message = "Project name is required" });
 
                 if (projectDto.SessionId <= 0)
@@ -145,6 +145,13 @@ namespace API.Controllers
 
                 if (projectDto.UniversityId <= 0)
                     return BadRequest(new { success = false, message = "University ID is required" });
+
+                var trimmedName = projectDto.ProjectName.Trim();
+                var duplicate = await _context.Projects.AnyAsync(p =>
+                    p.UniversityId == projectDto.UniversityId &&
+                    p.ProjectName.ToLower() == trimmedName.ToLower());
+                if (duplicate)
+                    return BadRequest(new { success = false, message = $"Project '{trimmedName}' already exists for this university" });
 
                 // Verify session exists
                 var session = await _context.Sessions.FindAsync(projectDto.SessionId);
@@ -158,10 +165,10 @@ namespace API.Controllers
 
                 var project = new Project
                 {
-                    ProjectName = projectDto.ProjectName,
+                    ProjectName = trimmedName,
                     SessionId = projectDto.SessionId,
                     UniversityId = projectDto.UniversityId,
-                    IsActive = true,
+                    IsActive = projectDto.IsActive,
                     CreatedAt = DateTime.UtcNow
                 };
 
@@ -186,9 +193,19 @@ namespace API.Controllers
                 if (project == null)
                     return NotFound(new { success = false, message = "Project not found" });
 
+                int targetUniId = projectDto.UniversityId > 0 ? projectDto.UniversityId : project.UniversityId;
+
                 if (!string.IsNullOrWhiteSpace(projectDto.ProjectName))
                 {
-                    project.ProjectName = projectDto.ProjectName.Trim();
+                    var trimmedName = projectDto.ProjectName.Trim();
+                    var duplicate = await _context.Projects.AnyAsync(p =>
+                        p.ProjectId != id &&
+                        p.UniversityId == targetUniId &&
+                        p.ProjectName.ToLower() == trimmedName.ToLower());
+                    if (duplicate)
+                        return BadRequest(new { success = false, message = $"Project '{trimmedName}' already exists for this university" });
+
+                    project.ProjectName = trimmedName;
                 }
 
                 if (projectDto.SessionId > 0)
@@ -262,6 +279,89 @@ namespace API.Controllers
             catch (Exception ex)
             {
                 return StatusCode(500, new { success = false, message = "An unexpected error occurred while processing your request." });
+            }
+        }
+
+        [HttpPost("bulk-import")]
+        [RequirePermission("CREATE_PROJECT")]
+        public async Task<IActionResult> BulkImportProjects([FromBody] ProjectBulkImportDto dto)
+        {
+            try
+            {
+                if (dto == null || !dto.UniversityId.HasValue || dto.UniversityId.Value <= 0)
+                    return BadRequest(new { success = false, message = "University ID is required." });
+
+                if (dto.Items == null || dto.Items.Count == 0)
+                    return BadRequest(new { success = false, message = "No rows found in uploaded file." });
+
+                int universityId = dto.UniversityId.Value;
+                var existingNames = (await _context.Projects
+                        .Where(p => p.UniversityId == universityId)
+                        .Select(p => p.ProjectName)
+                        .ToListAsync())
+                    .Select(n => n.Trim().ToLower())
+                    .ToHashSet();
+
+                var sessions = await _context.Sessions.ToListAsync();
+                var batchNames = new HashSet<string>();
+                var toAdd = new List<Project>();
+                var errors = new List<string>();
+
+                for (int i = 0; i < dto.Items.Count; i++)
+                {
+                    int rowNo = i + 2;
+                    var item = dto.Items[i];
+                    var name = item.ProjectName?.Trim() ?? "";
+                    var sessionName = item.SessionName?.Trim() ?? "";
+                    if (string.IsNullOrWhiteSpace(name) || string.IsNullOrWhiteSpace(sessionName))
+                    {
+                        errors.Add($"Row {rowNo}: ProjectName and SessionName are required.");
+                        continue;
+                    }
+
+                    var session = sessions.FirstOrDefault(s => s.SessionName.Equals(sessionName, StringComparison.OrdinalIgnoreCase));
+                    if (session == null)
+                    {
+                        errors.Add($"Row {rowNo}: Session '{sessionName}' not found.");
+                        continue;
+                    }
+
+                    var key = name.ToLower();
+                    if (existingNames.Contains(key) || batchNames.Contains(key))
+                    {
+                        errors.Add($"Row {rowNo}: Project '{name}' already exists.");
+                        continue;
+                    }
+
+                    batchNames.Add(key);
+                    toAdd.Add(new Project
+                    {
+                        ProjectName = name,
+                        SessionId = session.SessionId,
+                        UniversityId = universityId,
+                        IsActive = item.IsActive ?? true,
+                        CreatedAt = DateTime.UtcNow
+                    });
+                }
+
+                if (toAdd.Count > 0)
+                {
+                    _context.Projects.AddRange(toAdd);
+                    await _context.SaveChangesAsync();
+                }
+
+                return Ok(new
+                {
+                    success = true,
+                    importedCount = toAdd.Count,
+                    failedCount = errors.Count,
+                    errors,
+                    message = $"Imported {toAdd.Count} projects. Failed rows: {errors.Count}"
+                });
+            }
+            catch (Exception ex)
+            {
+                return StatusCode(500, new { success = false, message = "An unexpected error occurred while importing projects." });
             }
         }
     }

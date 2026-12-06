@@ -1,5 +1,4 @@
 import { useState, useCallback, useEffect } from 'react';
-import { useSearchParams } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { useConfigHeader } from '../context/ConfigHeaderContext';
 import { UniversityConfigTabBar } from '../components/UniversityConfigHeader';
@@ -72,6 +71,7 @@ export default function SessionProjectManagement() {
   };
 
   const [showForm, setShowForm] = useState(false);
+  const [showImportModal, setShowImportModal] = useState(false);
   const [editingId, setEditingId] = useState(null);
   const [formData, setFormData] = useState({
     sessionName: '',
@@ -124,6 +124,8 @@ export default function SessionProjectManagement() {
     return () => setConfigHeader(null);
   }, [search, setSearch, setConfigHeader, totalCount, hasPermission]);
 
+  const otherActiveSession = sessions.find((s) => s.isActive && s.sessionId !== editingId);
+
   return (
     <div className="w-full space-y-3">
       <AddSessionModal
@@ -132,6 +134,7 @@ export default function SessionProjectManagement() {
         onSubmit={handleSessionSubmit}
         editingId={editingId}
         initialData={formData}
+        activeSessionName={otherActiveSession?.sessionName}
       />
 
       {/* Main List */}

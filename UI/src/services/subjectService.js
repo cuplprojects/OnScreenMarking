@@ -91,6 +91,13 @@ const subjectService = {
       method: "DELETE",
     });
   },
+
+  bulkImportSubjects: async (universityId, items) => {
+    return apiCall('/subject/bulk-import', {
+      method: 'POST',
+      body: JSON.stringify({ universityId: universityId ? Number(universityId) : null, items }),
+    });
+  },
 };
 
 export default subjectService;

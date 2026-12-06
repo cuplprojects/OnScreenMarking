@@ -10,7 +10,9 @@ namespace API.Models
         [Key]
         [DatabaseGenerated(DatabaseGeneratedOption.Identity)]
         public int SubjectId { get; set; }
+        [MaxLength(255)]
         public string SubName { get; set; }
+        [MaxLength(255)]
         public string SubCode { get; set; }
         public int UniversityId { get; set; }
         public bool Status { get; set; } = true;

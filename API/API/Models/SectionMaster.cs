@@ -13,6 +13,7 @@ namespace API.Models
         public int BatchId { get; set; } = 1;
 
         [Required]
+        [MaxLength(255)]
         public string Name { get; set; }
         
         public string Description { get; set; }

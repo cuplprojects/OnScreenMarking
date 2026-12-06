@@ -62,6 +62,13 @@ const departmentService = {
     return apiCall(`/department/${departmentId}/courses/${courseId}`, {
       method: 'DELETE'
     });
+  },
+
+  bulkImportDepartments: async (universityId, items) => {
+    return apiCall('/department/bulk-import', {
+      method: 'POST',
+      body: JSON.stringify({ universityId: universityId ? Number(universityId) : null, items })
+    });
   }
 };
 

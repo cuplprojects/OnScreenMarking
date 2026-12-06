@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using API.Data;
 using API.Models;
+using API.Models.DTOs;
 using API.Attributes;
 using System;
 using System.Collections.Generic;
@@ -95,6 +96,65 @@ namespace API.Controllers
             catch (Exception ex)
             {
                 return StatusCode(500, new { success = false, message = "An unexpected error occurred while processing your request." });
+            }
+        }
+
+        [HttpPost("bulk-import")]
+        [RequirePermission("MANAGE_QUESTIONS")]
+        public async Task<IActionResult> BulkImportQuestionTypes([FromBody] QuestionTypeBulkImportDto dto)
+        {
+            try
+            {
+                if (dto?.Items == null || dto.Items.Count == 0)
+                    return BadRequest(new { success = false, message = "No rows found in uploaded file." });
+
+                var existingNames = (await _context.QuestionTypes.Select(qt => qt.QuestionTypeName).ToListAsync())
+                    .Select(n => n.Trim().ToLower())
+                    .ToHashSet();
+
+                var batchNames = new HashSet<string>();
+                var toAdd = new List<QuestionType>();
+                var errors = new List<string>();
+
+                for (int i = 0; i < dto.Items.Count; i++)
+                {
+                    int rowNo = i + 2;
+                    var name = dto.Items[i].QuestionTypeName?.Trim() ?? "";
+                    if (string.IsNullOrWhiteSpace(name))
+                    {
+                        errors.Add($"Row {rowNo}: QuestionTypeName is required.");
+                        continue;
+                    }
+
+                    var key = name.ToLower();
+                    if (existingNames.Contains(key) || batchNames.Contains(key))
+                    {
+                        errors.Add($"Row {rowNo}: Question Type '{name}' already exists.");
+                        continue;
+                    }
+
+                    batchNames.Add(key);
+                    toAdd.Add(new QuestionType { QuestionTypeName = name });
+                }
+
+                if (toAdd.Count > 0)
+                {
+                    _context.QuestionTypes.AddRange(toAdd);
+                    await _context.SaveChangesAsync();
+                }
+
+                return Ok(new
+                {
+                    success = true,
+                    importedCount = toAdd.Count,
+                    failedCount = errors.Count,
+                    errors,
+                    message = $"Imported {toAdd.Count} question types. Failed rows: {errors.Count}"
+                });
+            }
+            catch (Exception ex)
+            {
+                return StatusCode(500, new { success = false, message = "An unexpected error occurred while importing question types." });
             }
         }
     }

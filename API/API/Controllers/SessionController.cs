@@ -123,25 +123,46 @@ namespace API.Controllers
         {
             try
             {
-                if (string.IsNullOrEmpty(sessionDto.SessionName))
+                if (string.IsNullOrWhiteSpace(sessionDto.SessionName))
                     return BadRequest(new { success = false, message = "Session name is required" });
+
+                if (!TryNormalizeYearRange(sessionDto.SessionName, out string normalizedName, out string? rangeError))
+                    return BadRequest(new { success = false, message = rangeError });
+
+                var duplicate = await _context.Sessions
+                    .AnyAsync(s => s.SessionName.ToLower() == normalizedName.ToLower());
+                if (duplicate)
+                    return BadRequest(new { success = false, message = $"Session '{normalizedName}' already exists" });
 
                 var session = new Session
                 {
-                    SessionName = sessionDto.SessionName,
-                    IsActive = true,
+                    SessionName = normalizedName,
+                    IsActive = sessionDto.IsActive,
                     CreatedAt = DateTime.UtcNow
                 };
 
+                await using var tx = await _context.Database.BeginTransactionAsync();
+
                 // Deactivate all other sessions since only one can be active at a time
-                var activeSessions = await _context.Sessions.Where(s => s.IsActive).ToListAsync();
-                foreach (var activeSession in activeSessions)
+                if (session.IsActive)
                 {
-                    activeSession.IsActive = false;
+                    var activeSessions = await _context.Sessions
+                        .AsTracking()
+                        .Where(s => s.IsActive)
+                        .ToListAsync();
+                    foreach (var activeSession in activeSessions)
+                    {
+                        activeSession.IsActive = false;
+                    }
+                    if (activeSessions.Count > 0)
+                    {
+                        _context.Sessions.UpdateRange(activeSessions);
+                    }
                 }
 
                 _context.Sessions.Add(session);
                 await _context.SaveChangesAsync();
+                await tx.CommitAsync();
 
                 return CreatedAtAction(nameof(GetSession), new { id = session.SessionId }, session);
             }
@@ -161,22 +182,43 @@ namespace API.Controllers
                 if (session == null)
                     return NotFound(new { success = false, message = "Session not found" });
 
-                session.SessionName = sessionDto.SessionName;
-                
-                if (sessionDto.IsActive && !session.IsActive)
+                if (string.IsNullOrWhiteSpace(sessionDto.SessionName))
+                    return BadRequest(new { success = false, message = "Session name is required" });
+
+                if (!TryNormalizeYearRange(sessionDto.SessionName, out string normalizedName, out string? rangeError))
+                    return BadRequest(new { success = false, message = rangeError });
+
+                var duplicate = await _context.Sessions
+                    .AnyAsync(s => s.SessionId != id && s.SessionName.ToLower() == normalizedName.ToLower());
+                if (duplicate)
+                    return BadRequest(new { success = false, message = $"Session '{normalizedName}' already exists" });
+
+                await using var tx = await _context.Database.BeginTransactionAsync();
+
+                session.SessionName = normalizedName;
+
+                if (sessionDto.IsActive)
                 {
-                    // If setting this session to active, deactivate all others
-                    var activeSessions = await _context.Sessions.Where(s => s.IsActive && s.SessionId != id).ToListAsync();
-                    foreach (var activeSession in activeSessions)
+                    // Only one session can be active at a time — deactivate all other active sessions
+                    var otherActiveSessions = await _context.Sessions
+                        .AsTracking()
+                        .Where(s => s.IsActive && s.SessionId != id)
+                        .ToListAsync();
+                    foreach (var activeSession in otherActiveSessions)
                     {
                         activeSession.IsActive = false;
                     }
+                    if (otherActiveSessions.Count > 0)
+                    {
+                        _context.Sessions.UpdateRange(otherActiveSessions);
+                    }
                 }
-                
+
                 session.IsActive = sessionDto.IsActive;
 
                 _context.Sessions.Update(session);
                 await _context.SaveChangesAsync();
+                await tx.CommitAsync();
 
                 return Ok(new { success = true, message = "Session updated successfully" });
             }
@@ -184,6 +226,128 @@ namespace API.Controllers
             {
                 return StatusCode(500, new { success = false, message = "An unexpected error occurred while processing your request." });
             }
+        }
+
+        [HttpPost("bulk-import")]
+        [RequirePermission("CREATE_SESSION")]
+        public async Task<IActionResult> BulkImportSessions([FromBody] SessionBulkImportDto dto)
+        {
+            try
+            {
+                if (dto?.Items == null || dto.Items.Count == 0)
+                    return BadRequest(new { success = false, message = "No rows found in uploaded file." });
+
+                var existingNames = (await _context.Sessions.Select(s => s.SessionName).ToListAsync())
+                    .Select(n => n.Trim().ToLower())
+                    .ToHashSet();
+
+                var batchNames = new HashSet<string>();
+                var toAdd = new List<Session>();
+                var errors = new List<string>();
+                Session? lastActive = null;
+
+                for (int i = 0; i < dto.Items.Count; i++)
+                {
+                    int rowNo = i + 2;
+                    var item = dto.Items[i];
+                    string rawName = !string.IsNullOrWhiteSpace(item.SessionName)
+                        ? item.SessionName.Trim()
+                        : (item.FromYear.HasValue && item.ToYear.HasValue ? $"{item.FromYear.Value}-{item.ToYear.Value}" : "");
+
+                    if (!TryNormalizeYearRange(rawName, out string normalizedName, out string? rangeError))
+                    {
+                        errors.Add($"Row {rowNo}: {rangeError}");
+                        continue;
+                    }
+
+                    var key = normalizedName.ToLower();
+                    if (existingNames.Contains(key) || batchNames.Contains(key))
+                    {
+                        errors.Add($"Row {rowNo}: Session '{normalizedName}' already exists.");
+                        continue;
+                    }
+
+                    bool wantsActive = item.IsActive ?? false;
+                    if (wantsActive && lastActive != null)
+                    {
+                        errors.Add($"Row {rowNo}: Only one session can be active at a time ('{lastActive.SessionName}' is already marked active in this file).");
+                        continue;
+                    }
+
+                    batchNames.Add(key);
+                    var session = new Session
+                    {
+                        SessionName = normalizedName,
+                        IsActive = wantsActive,
+                        CreatedAt = DateTime.UtcNow
+                    };
+                    if (session.IsActive) lastActive = session;
+                    toAdd.Add(session);
+                }
+
+                if (toAdd.Count > 0)
+                {
+                    await using var tx = await _context.Database.BeginTransactionAsync();
+                    if (lastActive != null)
+                    {
+                        var existingActive = await _context.Sessions
+                            .AsTracking()
+                            .Where(s => s.IsActive)
+                            .ToListAsync();
+                        foreach (var s in existingActive) s.IsActive = false;
+                        if (existingActive.Count > 0)
+                        {
+                            _context.Sessions.UpdateRange(existingActive);
+                        }
+                    }
+
+                    _context.Sessions.AddRange(toAdd);
+                    await _context.SaveChangesAsync();
+                    await tx.CommitAsync();
+                }
+
+                return Ok(new
+                {
+                    success = true,
+                    importedCount = toAdd.Count,
+                    failedCount = errors.Count,
+                    errors,
+                    message = $"Imported {toAdd.Count} sessions. Failed rows: {errors.Count}"
+                });
+            }
+            catch (Exception ex)
+            {
+                return StatusCode(500, new { success = false, message = "An unexpected error occurred while importing sessions." });
+            }
+        }
+
+        private static bool TryNormalizeYearRange(string raw, out string normalized, out string? error)
+        {
+            normalized = string.Empty;
+            error = null;
+            if (string.IsNullOrWhiteSpace(raw))
+            {
+                error = "Session year range (e.g. 2025-2026) is required.";
+                return false;
+            }
+
+            var match = System.Text.RegularExpressions.Regex.Match(raw.Trim(), @"^(\d{4})\s*-\s*(\d{4})$");
+            if (!match.Success)
+            {
+                error = $"Invalid session format '{raw}'. Expected hyphen-separated years (YYYY-YYYY, e.g. 2025-2026).";
+                return false;
+            }
+
+            int fromYear = int.Parse(match.Groups[1].Value);
+            int toYear = int.Parse(match.Groups[2].Value);
+            if (fromYear < 1900 || toYear > 2100 || toYear < fromYear)
+            {
+                error = $"Invalid year range '{fromYear}-{toYear}'. 'To Year' must be greater than or equal to 'From Year'.";
+                return false;
+            }
+
+            normalized = $"{fromYear}-{toYear}";
+            return true;
         }
 
         [HttpGet("{id}/projects")]

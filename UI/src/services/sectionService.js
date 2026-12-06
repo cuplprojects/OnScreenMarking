@@ -196,6 +196,13 @@ export const sectionService = {
       body: JSON.stringify({ projectPaperId, projectId, paperId, masterSectionIds, overwriteExisting }),
     });
   },
+
+  bulkImportSectionMasters: async (items) => {
+    return apiCall('/section/Masters/bulk-import', {
+      method: 'POST',
+      body: JSON.stringify({ items }),
+    });
+  },
 };
 
 export default sectionService;

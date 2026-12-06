@@ -8,6 +8,9 @@ import departmentService from '../services/departmentService';
 import { useTable } from '../services/tableService';
 import TablePagination from '../components/TablePagination';
 import AddSubjectModal from '../components/AddSubjectModal';
+import MasterImportModal from '../components/MasterImportModal';
+import { MASTER_TEMPLATES } from '../constants/masterTemplates';
+import { downloadMasterExcelTemplate } from '../utils/masterExcel';
 import ColumnFilter from '../components/ColumnFilter';
 import { 
   BookOpen, 
@@ -32,6 +35,7 @@ export default function SubjectManagement() {
 
   const [departments, setDepartments] = useState([]);
   const [showForm, setShowForm] = useState(false);
+  const [showImportModal, setShowImportModal] = useState(false);
   const [editingId, setEditingId] = useState(null);
   const [highlightedSubjectId, setHighlightedSubjectId] = useState(null);
   const highlightedRowRef = useRef(null);
@@ -213,6 +217,11 @@ export default function SubjectManagement() {
       search,
       setSearch,
       searchPlaceholder: 'Search subjects…',
+      onDownloadTemplate: canCreate ? () => {
+        downloadMasterExcelTemplate(MASTER_TEMPLATES.subjects);
+        message.success('Downloaded subjects template.');
+      } : undefined,
+      onOpenImport: canCreate ? () => setShowImportModal(true) : undefined,
       actionLabel: canCreate ? 'Add Subject' : undefined,
       onAction: canCreate ? () => setShowForm(true) : undefined,
       count: totalCount,
@@ -232,6 +241,15 @@ export default function SubjectManagement() {
           initialData={formData}
           activeUniversityId={activeUniversityId}
           departments={departments}
+        />
+
+        <MasterImportModal
+          isOpen={showImportModal}
+          onClose={() => setShowImportModal(false)}
+          title="Import Subjects from Excel"
+          templateConfig={MASTER_TEMPLATES.subjects}
+          onImportRows={(rows) => subjectService.bulkImportSubjects(activeUniversityId, rows)}
+          onSuccess={refresh}
         />
 
         {/* Subjects List */}
@@ -299,7 +317,6 @@ export default function SubjectManagement() {
                         <ColumnFilter columnKey="subCode" currentFilter={filters.subCode} setFilter={setFilter} placeholder="Filter subject code..." />
                       </div>
                     </th>
-                    <th className="py-2.5 md:px-6 px-4">Courses</th>
                     <th 
                       className="py-2.5 text-center cursor-pointer hover:bg-gray-100 transition-colors group md:px-6 px-4"
                       onClick={() => handleSort('status')}
@@ -364,22 +381,6 @@ export default function SubjectManagement() {
                         }`}>
                           {subject.subCode}
                         </span>
-                      </td>
-                      <td className="py-2.5 max-w-xs md:px-6 px-4">
-                        {subject.courseSubjects && subject.courseSubjects.length > 0 ? (
-                          <div className="flex flex-wrap gap-1">
-                            {subject.courseSubjects.map((cs) => cs.course?.name).filter(Boolean).map((name, idx) => (
-                              <span 
-                                key={idx}
-                                className="px-2 py-1 bg-amber-55 border border-amber-100 text-amber-700 rounded-md font-bold text-[9px] uppercase tracking-wider animate-fade-in"
-                              >
-                                {name}
-                              </span>
-                            ))}
-                          </div>
-                        ) : (
-                          <span className="text-gray-400 font-medium text-[10px]">No courses mapped</span>
-                        )}
                       </td>
                       <td className="py-2.5 text-center md:px-6 px-4">
                         <span className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full font-black text-[9px] uppercase tracking-wider border ${

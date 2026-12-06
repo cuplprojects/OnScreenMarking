@@ -8,6 +8,9 @@ import sessionService from '../services/sessionService';
 import { useTable } from '../services/tableService';
 import TablePagination from '../components/TablePagination';
 import AddProjectModal from '../components/AddProjectModal';
+import MasterImportModal from '../components/MasterImportModal';
+import { MASTER_TEMPLATES } from '../constants/masterTemplates';
+import { downloadMasterExcelTemplate } from '../utils/masterExcel';
 import ColumnFilter from '../components/ColumnFilter';
 import { encryptId } from '../utils/encryption';
 import {
@@ -96,6 +99,7 @@ export default function ProjectManagement() {
   };
 
   const [showForm, setShowForm] = useState(false);
+  const [showImportModal, setShowImportModal] = useState(false);
   const [editingId, setEditingId] = useState(null);
   const [formData, setFormData] = useState({
     projectName: '',
@@ -112,6 +116,11 @@ export default function ProjectManagement() {
       search,
       setSearch,
       searchPlaceholder: 'Search projects…',
+      onDownloadTemplate: canCreate ? () => {
+        downloadMasterExcelTemplate(MASTER_TEMPLATES.projects);
+        message.success('Downloaded projects template.');
+      } : undefined,
+      onOpenImport: canCreate ? () => setShowImportModal(true) : undefined,
       actionLabel: canCreate ? 'Add Project' : undefined,
       onAction: canCreate ? () => {
         setEditingId(null);
@@ -183,6 +192,15 @@ export default function ProjectManagement() {
         editingId={editingId}
         initialData={formData}
         sessions={sessions}
+      />
+
+      <MasterImportModal
+        isOpen={showImportModal}
+        onClose={() => setShowImportModal(false)}
+        title="Import Projects from Excel"
+        templateConfig={MASTER_TEMPLATES.projects}
+        onImportRows={(rows) => projectService.bulkImportProjects(activeUniversityId, rows)}
+        onSuccess={refresh}
       />
 
       {/* Main List */}

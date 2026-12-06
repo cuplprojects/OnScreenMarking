@@ -16,6 +16,13 @@ const questionTypeService = {
     return apiCall(`/QuestionType/${id}`, {
       method: 'DELETE'
     });
+  },
+
+  bulkImportQuestionTypes: async (items) => {
+    return apiCall('/QuestionType/bulk-import', {
+      method: 'POST',
+      body: JSON.stringify({ items })
+    });
   }
 };
 

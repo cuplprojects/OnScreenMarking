@@ -8,6 +8,9 @@ import subjectService from '../services/subjectService';
 import sectionService from '../services/sectionService';
 import { useTable } from '../services/tableService';
 import TablePagination from '../components/TablePagination';
+import MasterImportModal from '../components/MasterImportModal';
+import { MASTER_TEMPLATES } from '../constants/masterTemplates';
+import { downloadMasterExcelTemplate } from '../utils/masterExcel';
 import {
   FileText,
   Edit2,
@@ -834,6 +837,7 @@ export default function MasterPapersManagement() {
   };
 
   const [showForm, setShowForm] = useState(false);
+  const [showImportModal, setShowImportModal] = useState(false);
   const [editingData, setEditingData] = useState(null);
 
   // Register header extras into the unified UniversityConfigHeader bar
@@ -844,6 +848,11 @@ export default function MasterPapersManagement() {
       search,
       setSearch,
       searchPlaceholder: 'Search papers by code or name…',
+      onDownloadTemplate: canCreate ? () => {
+        downloadMasterExcelTemplate(MASTER_TEMPLATES.masterPapers);
+        message.success('Downloaded master papers template.');
+      } : undefined,
+      onOpenImport: canCreate ? () => setShowImportModal(true) : undefined,
       actionLabel: canCreate ? 'Add Academic Paper' : undefined,
       onAction: canCreate ? () => setShowForm(true) : undefined,
       count: totalCount,
@@ -915,6 +924,15 @@ export default function MasterPapersManagement() {
         paper={sectionsPaperModal}
         masterSections={masterSections}
         onSaved={refresh}
+      />
+
+      <MasterImportModal
+        isOpen={showImportModal}
+        onClose={() => setShowImportModal(false)}
+        title="Import Master Papers from Excel"
+        templateConfig={MASTER_TEMPLATES.masterPapers}
+        onImportRows={(rows) => paperService.bulkImportPapers(activeUniversityId, rows)}
+        onSuccess={refresh}
       />
 
       {/* Screen Divided Layout */}

@@ -10,6 +10,7 @@ namespace API.Models
         [Key]
         [DatabaseGenerated(DatabaseGeneratedOption.Identity)]
         public int DepartmentId { get; set; }
+        [MaxLength(255)]
         public string Name { get; set; }
         public bool IsActive { get; set; } = true;
         public int UniversityId { get; set; }

@@ -10,8 +10,10 @@ namespace API.Models
         [Key]
         [DatabaseGenerated(DatabaseGeneratedOption.Identity)]
         public int PaperId { get; set; }
-     
+
+        [MaxLength(255)]
         public string PaperCode { get; set; } // e.g., "MATH-2024-P1", "MATH-2024-P2"
+        [MaxLength(255)]
         public string PaperName { get; set; } // e.g., "Paper 1", "Paper 2"
         public int PaperNumber { get; set; } // 1, 2, 3, etc.
         [Column(TypeName = "decimal(10,2)")]

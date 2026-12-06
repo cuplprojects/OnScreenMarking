@@ -9,6 +9,9 @@ import subjectService from '../services/subjectService';
 import { useTable } from '../services/tableService';
 import TablePagination from '../components/TablePagination';
 import AddCourseModal from '../components/AddCourseModal';
+import MasterImportModal from '../components/MasterImportModal';
+import { MASTER_TEMPLATES } from '../constants/masterTemplates';
+import { downloadMasterExcelTemplate } from '../utils/masterExcel';
 import ColumnFilter from '../components/ColumnFilter';
 import { 
   GraduationCap, 
@@ -37,6 +40,7 @@ export default function CourseManagement() {
 
   // Form State
   const [showFormModal, setShowFormModal] = useState(false);
+  const [showImportModal, setShowImportModal] = useState(false);
   const [editingId, setEditingId] = useState(null);
   const [formData, setFormData] = useState({
     name: '',
@@ -165,6 +169,11 @@ export default function CourseManagement() {
       search,
       setSearch,
       searchPlaceholder: 'Search courses…',
+      onDownloadTemplate: canCreate ? () => {
+        downloadMasterExcelTemplate(MASTER_TEMPLATES.courses);
+        message.success('Downloaded courses template.');
+      } : undefined,
+      onOpenImport: canCreate ? () => setShowImportModal(true) : undefined,
       actionLabel: canCreate ? 'Add New Course' : undefined,
       onAction: canCreate ? handleOpenAddModal : undefined,
       count: totalCount,
@@ -392,6 +401,15 @@ export default function CourseManagement() {
         editingId={editingId}
         initialData={formData}
         activeUniversityId={activeUniversityId}
+      />
+
+      <MasterImportModal
+        isOpen={showImportModal}
+        onClose={() => setShowImportModal(false)}
+        title="Import Courses from Excel"
+        templateConfig={MASTER_TEMPLATES.courses}
+        onImportRows={(rows) => courseService.bulkImportCourses(activeUniversityId, rows)}
+        onSuccess={refresh}
       />
 
     

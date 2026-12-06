@@ -62,6 +62,13 @@ const projectService = {
     
     const queryString = query.toString();
     return apiCall(`/project${queryString ? `?${queryString}` : ''}`);
+  },
+
+  bulkImportProjects: async (universityId, items) => {
+    return apiCall('/project/bulk-import', {
+      method: 'POST',
+      body: JSON.stringify({ universityId: universityId ? Number(universityId) : null, items })
+    });
   }
 };
 

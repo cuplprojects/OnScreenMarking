@@ -42,6 +42,13 @@ const collegeService = {
       method: 'POST',
       body: formData
     });
+  },
+
+  bulkImportColleges: async (items) => {
+    return apiCall('/colleges/bulk-import', {
+      method: 'POST',
+      body: JSON.stringify({ items })
+    });
   }
 };
 

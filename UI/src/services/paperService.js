@@ -186,6 +186,13 @@ const paperService = {
       method: 'POST',
       body: JSON.stringify({ count })
     });
+  },
+
+  bulkImportPapers: async (universityId, items) => {
+    return apiCall('/papers/bulk-import', {
+      method: 'POST',
+      body: JSON.stringify({ universityId: universityId ? Number(universityId) : null, items })
+    });
   }
 };
 

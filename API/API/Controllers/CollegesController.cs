@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using API.Data;
 using API.Models;
+using API.Models.DTOs;
 using API.Attributes;
 using System;
 using System.Collections.Generic;
@@ -65,18 +66,27 @@ namespace API.Controllers
         {
             try
             {
-                if (string.IsNullOrEmpty(college.CollegeName))
+                if (string.IsNullOrWhiteSpace(college.CollegeName))
                     return BadRequest(new { success = false, message = "College name is required" });
 
-                if (string.IsNullOrEmpty(college.CollegeCode))
+                if (string.IsNullOrWhiteSpace(college.CollegeCode))
                     return BadRequest(new { success = false, message = "College code is required" });
 
-                // Check duplicate code
-                var duplicate = await _context.Colleges.AnyAsync(c => c.CollegeCode == college.CollegeCode);
-                if (duplicate)
-                    return BadRequest(new { success = false, message = $"College code '{college.CollegeCode}' is already in use" });
+                var trimmedName = college.CollegeName.Trim();
+                var trimmedCode = college.CollegeCode.Trim();
+
+                if (await _context.Colleges.AnyAsync(c => c.CollegeName.ToLower() == trimmedName.ToLower()))
+                    return BadRequest(new { success = false, message = $"College name '{trimmedName}' already exists" });
+
+                if (await _context.Colleges.AnyAsync(c => c.CollegeCode.ToLower() == trimmedCode.ToLower()))
+                    return BadRequest(new { success = false, message = $"College code '{trimmedCode}' is already in use" });
 
                 college.Id = 0; // Prevent mass assignment primary key overwrite (M8)
+                college.CollegeName = trimmedName;
+                college.CollegeCode = trimmedCode;
+                college.CollegeType = college.CollegeType?.Trim() ?? "";
+                college.Address = college.Address?.Trim() ?? "";
+                college.District = college.District?.Trim() ?? "";
                 college.IsActive = true;
                 _context.Colleges.Add(college);
                 await _context.SaveChangesAsync();
@@ -99,11 +109,26 @@ namespace API.Controllers
                 if (college == null)
                     return NotFound(new { success = false, message = "College not found" });
 
-                college.CollegeName = collegeData.CollegeName;
-                college.CollegeCode = collegeData.CollegeCode;
-                college.CollegeType = collegeData.CollegeType;
-                college.Address = collegeData.Address;
-                college.District = collegeData.District;
+                if (string.IsNullOrWhiteSpace(collegeData.CollegeName))
+                    return BadRequest(new { success = false, message = "College name is required" });
+
+                if (string.IsNullOrWhiteSpace(collegeData.CollegeCode))
+                    return BadRequest(new { success = false, message = "College code is required" });
+
+                var trimmedName = collegeData.CollegeName.Trim();
+                var trimmedCode = collegeData.CollegeCode.Trim();
+
+                if (await _context.Colleges.AnyAsync(c => c.Id != id && c.CollegeName.ToLower() == trimmedName.ToLower()))
+                    return BadRequest(new { success = false, message = $"College name '{trimmedName}' already exists" });
+
+                if (await _context.Colleges.AnyAsync(c => c.Id != id && c.CollegeCode.ToLower() == trimmedCode.ToLower()))
+                    return BadRequest(new { success = false, message = $"College code '{trimmedCode}' is already in use" });
+
+                college.CollegeName = trimmedName;
+                college.CollegeCode = trimmedCode;
+                college.CollegeType = collegeData.CollegeType?.Trim() ?? "";
+                college.Address = collegeData.Address?.Trim() ?? "";
+                college.District = collegeData.District?.Trim() ?? "";
                 college.IsActive = collegeData.IsActive;
 
                 _context.Colleges.Update(college);
@@ -209,13 +234,17 @@ namespace API.Controllers
                         var isActiveStr = fields.Count > 5 ? fields[5] : "True";
                         bool isActive = !string.IsNullOrEmpty(isActiveStr) && (isActiveStr.ToLower() == "true" || isActiveStr == "1" || isActiveStr.ToLower() == "yes");
 
-                        // Validate college code duplicates in db
-                        var existsInDb = await _context.Colleges.AnyAsync(c => c.CollegeCode == collegeCode);
-                        var existsInBatch = list.Any(c => c.CollegeCode == collegeCode);
+                        // Validate college name & code duplicates in db and batch
+                        var existsInDb = await _context.Colleges.AnyAsync(c =>
+                            c.CollegeCode.ToLower() == collegeCode.ToLower() ||
+                            c.CollegeName.ToLower() == collegeName.ToLower());
+                        var existsInBatch = list.Any(c =>
+                            c.CollegeCode.Equals(collegeCode, StringComparison.OrdinalIgnoreCase) ||
+                            c.CollegeName.Equals(collegeName, StringComparison.OrdinalIgnoreCase));
 
                         if (existsInDb || existsInBatch)
                         {
-                            errorRows.Add($"Row {rowIndex}: College Code '{collegeCode}' already exists.");
+                            errorRows.Add($"Row {rowIndex}: College Name '{collegeName}' or Code '{collegeCode}' already exists.");
                             continue;
                         }
 
@@ -249,6 +278,83 @@ namespace API.Controllers
             catch (Exception ex)
             {
                 return StatusCode(500, new { success = false, message = "An unexpected error occurred while processing your request." });
+            }
+        }
+
+        [HttpPost("bulk-import")]
+        [RequirePermission("CREATE_COLLEGE")]
+        public async Task<IActionResult> BulkImportColleges([FromBody] CollegeBulkImportDto dto)
+        {
+            try
+            {
+                if (dto?.Items == null || dto.Items.Count == 0)
+                    return BadRequest(new { success = false, message = "No rows found in uploaded file." });
+
+                var existing = await _context.Colleges.Select(c => new { c.CollegeName, c.CollegeCode }).ToListAsync();
+                var existingNames = existing.Select(x => x.CollegeName.Trim().ToLower()).ToHashSet();
+                var existingCodes = existing.Select(x => x.CollegeCode.Trim().ToLower()).ToHashSet();
+
+                var batchNames = new HashSet<string>();
+                var batchCodes = new HashSet<string>();
+                var toAdd = new List<College>();
+                var errors = new List<string>();
+
+                for (int i = 0; i < dto.Items.Count; i++)
+                {
+                    int rowNo = i + 2;
+                    var item = dto.Items[i];
+                    var name = item.CollegeName?.Trim() ?? "";
+                    var code = item.CollegeCode?.Trim() ?? "";
+                    if (string.IsNullOrWhiteSpace(name) || string.IsNullOrWhiteSpace(code))
+                    {
+                        errors.Add($"Row {rowNo}: CollegeName and CollegeCode are required.");
+                        continue;
+                    }
+
+                    var nameKey = name.ToLower();
+                    var codeKey = code.ToLower();
+                    if (existingNames.Contains(nameKey) || batchNames.Contains(nameKey))
+                    {
+                        errors.Add($"Row {rowNo}: College Name '{name}' already exists.");
+                        continue;
+                    }
+                    if (existingCodes.Contains(codeKey) || batchCodes.Contains(codeKey))
+                    {
+                        errors.Add($"Row {rowNo}: College Code '{code}' already exists.");
+                        continue;
+                    }
+
+                    batchNames.Add(nameKey);
+                    batchCodes.Add(codeKey);
+                    toAdd.Add(new College
+                    {
+                        CollegeName = name,
+                        CollegeCode = code,
+                        CollegeType = item.CollegeType?.Trim() ?? "",
+                        Address = item.Address?.Trim() ?? "",
+                        District = item.District?.Trim() ?? "",
+                        IsActive = item.IsActive ?? true
+                    });
+                }
+
+                if (toAdd.Count > 0)
+                {
+                    _context.Colleges.AddRange(toAdd);
+                    await _context.SaveChangesAsync();
+                }
+
+                return Ok(new
+                {
+                    success = true,
+                    importedCount = toAdd.Count,
+                    failedCount = errors.Count,
+                    errors,
+                    message = $"Imported {toAdd.Count} colleges. Failed rows: {errors.Count}"
+                });
+            }
+            catch (Exception ex)
+            {
+                return StatusCode(500, new { success = false, message = "An unexpected error occurred while importing colleges." });
             }
         }
 

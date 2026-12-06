@@ -10,6 +10,7 @@ namespace API.Models
         [Key]
         [DatabaseGenerated(DatabaseGeneratedOption.Identity)]
         public int ProjectId { get; set; }
+        [MaxLength(255)]
         public string ProjectName { get; set; }
         public int SessionId { get; set; }
         public Session Session { get; set; }

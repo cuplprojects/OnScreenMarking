@@ -168,9 +168,16 @@ namespace API.Controllers
         {
             try
             {
-                if (string.IsNullOrEmpty(university.UniversityName))
+                if (string.IsNullOrWhiteSpace(university.UniversityName))
                     return BadRequest(new { success = false, message = "University name is required" });
 
+                var trimmedName = university.UniversityName.Trim();
+                var duplicate = await _context.Universities
+                    .AnyAsync(u => u.UniversityName.ToLower() == trimmedName.ToLower());
+                if (duplicate)
+                    return BadRequest(new { success = false, message = $"University '{trimmedName}' already exists" });
+
+                university.UniversityName = trimmedName;
                 university.UniversityId = 0; // Prevent mass assignment ID injection (M8)
                 university.CreatedAt = DateTime.UtcNow;
                 university.UpdatedAt = DateTime.UtcNow;
@@ -196,8 +203,18 @@ namespace API.Controllers
                 if (existingUniversity == null)
                     return NotFound(new { success = false, message = "University not found" });
 
-                existingUniversity.UniversityName = university.UniversityName;
+                if (string.IsNullOrWhiteSpace(university.UniversityName))
+                    return BadRequest(new { success = false, message = "University name is required" });
+
+                var trimmedName = university.UniversityName.Trim();
+                var duplicate = await _context.Universities
+                    .AnyAsync(u => u.UniversityId != id && u.UniversityName.ToLower() == trimmedName.ToLower());
+                if (duplicate)
+                    return BadRequest(new { success = false, message = $"University '{trimmedName}' already exists" });
+
+                existingUniversity.UniversityName = trimmedName;
                 existingUniversity.IsActive = university.IsActive;
+                existingUniversity.UpdatedAt = DateTime.UtcNow;
 
                 _context.Universities.Update(existingUniversity);
                 await _context.SaveChangesAsync();
@@ -207,6 +224,72 @@ namespace API.Controllers
             catch (Exception ex)
             {
                 return StatusCode(500, new { success = false, message = "An unexpected error occurred while processing your request." });
+            }
+        }
+
+        [HttpPost("bulk-import")]
+        [RequirePermission("CREATE_UNIVERSITY")]
+        public async Task<IActionResult> BulkImportUniversities([FromBody] UniversityBulkImportDto dto)
+        {
+            try
+            {
+                if (dto?.Items == null || dto.Items.Count == 0)
+                    return BadRequest(new { success = false, message = "No rows found in uploaded file." });
+
+                var existingNames = (await _context.Universities.Select(u => u.UniversityName).ToListAsync())
+                    .Select(n => n.Trim().ToLower())
+                    .ToHashSet();
+
+                var batchNames = new HashSet<string>();
+                var toAdd = new List<University>();
+                var errors = new List<string>();
+
+                for (int i = 0; i < dto.Items.Count; i++)
+                {
+                    int rowNo = i + 2;
+                    var item = dto.Items[i];
+                    var name = item.UniversityName?.Trim() ?? "";
+                    if (string.IsNullOrWhiteSpace(name))
+                    {
+                        errors.Add($"Row {rowNo}: UniversityName is required.");
+                        continue;
+                    }
+
+                    var key = name.ToLower();
+                    if (existingNames.Contains(key) || batchNames.Contains(key))
+                    {
+                        errors.Add($"Row {rowNo}: University '{name}' already exists.");
+                        continue;
+                    }
+
+                    batchNames.Add(key);
+                    toAdd.Add(new University
+                    {
+                        UniversityName = name,
+                        IsActive = item.IsActive ?? true,
+                        CreatedAt = DateTime.UtcNow,
+                        UpdatedAt = DateTime.UtcNow
+                    });
+                }
+
+                if (toAdd.Count > 0)
+                {
+                    _context.Universities.AddRange(toAdd);
+                    await _context.SaveChangesAsync();
+                }
+
+                return Ok(new
+                {
+                    success = true,
+                    importedCount = toAdd.Count,
+                    failedCount = errors.Count,
+                    errors,
+                    message = $"Imported {toAdd.Count} universities. Failed rows: {errors.Count}"
+                });
+            }
+            catch (Exception ex)
+            {
+                return StatusCode(500, new { success = false, message = "An unexpected error occurred while importing universities." });
             }
         }
 

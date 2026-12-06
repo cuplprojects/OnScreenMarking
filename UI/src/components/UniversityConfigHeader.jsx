@@ -2,7 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { useLocation, useSearchParams, useNavigate } from 'react-router-dom';
 import {
   Building2, BookOpen, Calendar, School,
-  GraduationCap, FileText, ChevronDown, Loader2, Plus, Search, X, Layers, ClipboardList
+  GraduationCap, FileText, ChevronDown, Loader2, Plus, Search, X, Layers, ClipboardList, Download, Upload
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useConfigHeader } from '../context/ConfigHeaderContext';
@@ -420,9 +420,9 @@ export function UniversityConfigTabBar() {
       {/* DIVIDER */}
       <div className="hidden lg:block flex-1 min-w-4" />
 
-      {/* RIGHT: Search + Action button */}
-      {(headerExtras?.search !== undefined || headerExtras?.actionLabel) && (
-        <div className="flex items-center gap-2 px-4 py-2.5 shrink-0 self-end lg:self-center border-t lg:border-t-0 border-gray-100 w-full lg:w-auto justify-end">
+      {/* RIGHT: Search + Template/Import + Action button */}
+      {(headerExtras?.search !== undefined || headerExtras?.actionLabel || headerExtras?.onDownloadTemplate || headerExtras?.onOpenImport) && (
+        <div className="flex items-center gap-2 px-4 py-2.5 shrink-0 self-end lg:self-center border-t lg:border-t-0 border-gray-100 w-full lg:w-auto justify-end flex-wrap">
           {/* Search bar (injected by page) */}
           {headerExtras?.search !== undefined && (
             <div className="flex items-center gap-2 bg-gray-50 px-3 py-2 rounded-xl border border-gray-100 focus-within:ring-2 focus-within:ring-teal-500/20 focus-within:border-teal-500 transition-all w-48 sm:w-56">
@@ -443,6 +443,30 @@ export function UniversityConfigTabBar() {
                 </button>
               )}
             </div>
+          )}
+
+          {headerExtras?.onDownloadTemplate && (
+            <button
+              type="button"
+              onClick={headerExtras.onDownloadTemplate}
+              title="Download Excel Template (.xlsx)"
+              className="flex items-center gap-1.5 px-3 py-2 bg-gray-100 hover:bg-gray-200 text-gray-700 border border-gray-200 rounded-md font-bold text-[10px] uppercase tracking-wider transition-all shadow-sm shrink-0 cursor-pointer whitespace-nowrap"
+            >
+              <Download size={13} />
+              <span>Template</span>
+            </button>
+          )}
+
+          {headerExtras?.onOpenImport && (
+            <button
+              type="button"
+              onClick={headerExtras.onOpenImport}
+              title="Import Data from Excel"
+              className="flex items-center gap-1.5 px-3 py-2 bg-gray-100 hover:bg-gray-200 text-gray-700 border border-gray-200 rounded-md font-bold text-[10px] uppercase tracking-wider transition-all shadow-sm shrink-0 cursor-pointer whitespace-nowrap"
+            >
+              <Upload size={13} />
+              <span>Import Excel</span>
+            </button>
           )}
 
           {/* Action button (injected by page) */}
