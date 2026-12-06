@@ -381,7 +381,7 @@ export default function SubjectManagement() {
                         }`}>
                           {subject.subCode}
                         </span>
-                      </td>
+                      </td> 
                       <td className="py-2.5 text-center md:px-6 px-4">
                         <span className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full font-black text-[9px] uppercase tracking-wider border ${
                           subject.status 
