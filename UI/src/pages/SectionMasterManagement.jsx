@@ -83,7 +83,7 @@ export default function SectionMasterManagement() {
       const uniqueBatches = Array.from(new Set(masters.map(m => m.batchId)))
         .sort((a, b) => a - b)
         .map(bId => ({
-          label: `Batch #${bId}`,
+          label: `Batch ${bId}`,
           value: bId.toString()
         }));
       setBatchIdOptions(uniqueBatches);
@@ -925,7 +925,7 @@ export default function SectionMasterManagement() {
     // Check if an identical batch already exists (excluding current batch being edited)
     const matchedBatchId = findMatchingBatch(newBatchSections, modalBatchId > 0 ? modalBatchId : null);
     if (matchedBatchId) {
-      const msg = `Same section configuration batch already exists (Batch #${matchedBatchId})`;
+      const msg = `Same section configuration batch already exists (Batch ${matchedBatchId})`;
       message.warning(msg, 6000);
       setDuplicateBatchWarning({
         batchId: matchedBatchId,
@@ -982,7 +982,7 @@ export default function SectionMasterManagement() {
       } catch (batchErr) {
         if (batchErr.response?.status === 409 || batchErr.response?.data?.existingBatchId) {
           const dupBatchId = batchErr.response?.data?.existingBatchId || modalBatchId;
-          const msg = batchErr.response?.data?.message || `Same section configuration batch already exists (Batch #${dupBatchId})`;
+          const msg = batchErr.response?.data?.message || `Same section configuration batch already exists (Batch ${dupBatchId})`;
           message.warning(msg, 6000);
           setDuplicateBatchWarning({ batchId: dupBatchId, message: msg });
           setNewBatchSaving(false);
@@ -1007,13 +1007,13 @@ export default function SectionMasterManagement() {
 
       if (modalBatchId > 0) {
         if (newBatchId) {
-          message.success(`New Batch #${newBatchId} created successfully with edited details (Batch #${modalBatchId} remains unchanged)`);
+          message.success(`New Batch ${newBatchId} created successfully with edited details (Batch ${modalBatchId} remains unchanged)`);
         } else {
-          message.success(`New batch created successfully with edited details (Batch #${modalBatchId} remains unchanged)`);
+          message.success(`New batch created successfully with edited details (Batch ${modalBatchId} remains unchanged)`);
         }
       } else {
         if (newBatchId) {
-          message.success(`Batch #${newBatchId} created successfully`);
+          message.success(`Batch ${newBatchId} created successfully`);
         } else {
           message.success('Batch created successfully');
         }
@@ -1080,13 +1080,13 @@ export default function SectionMasterManagement() {
   // Delete entire batch
   const handleDeleteBatch = async (batchId) => {
     const sections = groupedByBatch[batchId] || [];
-    if (window.confirm(`Are you sure you want to delete all ${sections.length} section(s) in Batch #${batchId}? This action cannot be undone.`)) {
+    if (window.confirm(`Are you sure you want to delete all ${sections.length} section(s) in Batch ${batchId}? This action cannot be undone.`)) {
       try {
         setDeletingId(`batch-${batchId}`);
         for (const section of sections) {
           await sectionService.deleteSectionMaster(section.id);
         }
-        message.success(`Successfully deleted all ${sections.length} section(s) in Batch #${batchId}`);
+        message.success(`Successfully deleted all ${sections.length} section(s) in Batch ${batchId}`);
         refreshTable();
       } catch (err) {
         message.error(err.response?.data?.message || err.message || 'Failed to delete batch');
@@ -1246,7 +1246,7 @@ export default function SectionMasterManagement() {
                     <tr>
                       <th className="py-3.5 md:px-6 px-4 flex items-center justify-between gap-2">
                         <span className="cursor-pointer hover:text-gray-600" onClick={() => handleSort('batchId')}>
-                          Batch # {sortField === 'batchId' && (sortOrder === 'asc' ? '↑' : '↓')}
+                          Batch No {sortField === 'batchId' && (sortOrder === 'asc' ? '↑' : '↓')}
                         </span>
                         <ColumnFilter
                           columnKey="batchId"
@@ -1282,8 +1282,7 @@ export default function SectionMasterManagement() {
                         >
                           <td className="py-3.5 md:px-6 px-4">
                             <span className="inline-flex items-center gap-1 font-extrabold text-teal-800 bg-teal-50 border border-teal-200/60 px-3 py-1.5 rounded-lg text-xs">
-                              <Hash size={12} className="text-teal-600" />
-                              Batch #{batchId}
+                              Batch {batchId}
                             </span>
                           </td>
                           <td className="py-3.5 text-center md:px-6 px-4">
@@ -1376,11 +1375,11 @@ export default function SectionMasterManagement() {
             <div className="px-6 py-4 border-b border-teal-200 flex items-center justify-between bg-gradient-to-r from-teal-50 to-teal-100/50 shrink-0">
               <div>
                 <h2 className="font-black text-gray-900 text-lg">
-                  {modalBatchId > 0 ? `Edit Batch #${modalBatchId} Sections` : 'Create New Batch Sections'}
+                  {modalBatchId > 0 ? `Edit Batch ${modalBatchId} Sections` : 'Create New Batch Sections'}
                 </h2>
                 <p className="text-xs text-gray-500 mt-0.5">
                   {modalBatchId > 0
-                    ? `Edit sections for Batch #${modalBatchId}. Changes will be saved as a new batch template, keeping Batch #${modalBatchId} intact.`
+                    ? `Edit sections for Batch ${modalBatchId}. Changes will be saved as a new batch template, keeping Batch ${modalBatchId} intact.`
                     : 'Define one or more sections for the new batch, then save all at once.'}
                 </p>
               </div>
@@ -1823,7 +1822,7 @@ export default function SectionMasterManagement() {
           {/* Panel Header - Fixed */}
           <div className="bg-gradient-to-r from-teal-50 to-teal-100/50 border-b border-teal-200 px-6 py-4 flex items-center justify-between shrink-0">
             <div>
-              <h3 className="font-black text-gray-900 text-lg">Batch #{previewBatchId}</h3>
+              <h3 className="font-black text-gray-900 text-lg">Batch {previewBatchId}</h3>
               <p className="text-xs text-gray-600 font-bold uppercase tracking-wider mt-1">
                 {(allBatchesMap[previewBatchId] || groupedByBatch[previewBatchId] || []).length} Sections
               </p>
@@ -1964,7 +1963,7 @@ export default function SectionMasterManagement() {
               Same Section Configuration Batch Already Exists
             </h3>
             <p className="text-xs text-gray-600 text-center mb-6 leading-relaxed">
-              An identical section batch with the exact same sections, questions, marks, and optional rules already exists as <strong className="text-teal-800 font-black">Batch #{duplicateBatchWarning.batchId}</strong>. A new duplicate batch cannot be created.
+              An identical section batch with the exact same sections, questions, marks, and optional rules already exists as <strong className="text-teal-800 font-black">Batch {duplicateBatchWarning.batchId}</strong>. A new duplicate batch cannot be created.
             </p>
             <div className="flex flex-col sm:flex-row gap-2.5">
               <button
@@ -1980,7 +1979,7 @@ export default function SectionMasterManagement() {
                 className="flex-1 py-2.5 px-4 bg-teal-700 hover:bg-teal-800 text-white rounded-xl text-xs font-black shadow-xs transition-all flex items-center justify-center gap-2 cursor-pointer"
               >
                 <Eye size={15} />
-                <span>See Preview of Batch #{duplicateBatchWarning.batchId}</span>
+                <span>See Preview of Batch {duplicateBatchWarning.batchId}</span>
               </button>
               <button
                 type="button"

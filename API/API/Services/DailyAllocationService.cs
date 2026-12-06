@@ -84,12 +84,8 @@ namespace API.Services
                 // 2. Paper belongs to this university
                 // 3. Script marking is NOT submitted
                 var expiredAllocations = await _context.Allocations
+                    .AsTracking()
                     .Include(a => a.Script)
-                        .ThenInclude(s => s.ProjectPaper)
-                            .ThenInclude(pp => pp.Paper)
-                    .Include(a => a.Script)
-                        .ThenInclude(s => s.ProjectPaper)
-                            .ThenInclude(pp => pp.Project)
                     .Where(a => a.AssignmentStatus &&
                                 (a.Deadline.HasValue ? a.Deadline.Value <= DateTime.UtcNow : a.AllocatedAt <= cutoffTime) &&
                                 ((a.Script.ProjectPaper.Paper != null && a.Script.ProjectPaper.Paper.UniversityId == universityId) ||
@@ -166,13 +162,16 @@ namespace API.Services
                 // 1. Reassign expired allocations first (after reassignment hours have elapsed)
                 int reassignedCount = await PerformReassignmentForUniversityAsync(universityId);
 
-                // 2. Find pending unassigned & unmarked scripts belonging to this university in Scripts table
+                // 2. Find pending unassigned & unmarked scripts belonging to active papers & projects of this university
                 var pendingScripts = await _context.Scripts
+                    .AsTracking()
                     .Include(s => s.ProjectPaper)
                         .ThenInclude(pp => pp.Paper)
                     .Include(s => s.ProjectPaper)
                         .ThenInclude(pp => pp.Project)
                     .Where(s => s.ProjectPaper != null &&
+                                s.ProjectPaper.IsActive &&
+                                (s.ProjectPaper.Project == null || s.ProjectPaper.Project.IsActive) &&
                                 ((s.ProjectPaper.Paper != null && s.ProjectPaper.Paper.UniversityId == universityId) ||
                                  (s.ProjectPaper.Project != null && s.ProjectPaper.Project.UniversityId == universityId)) &&
                                 (s.Status == ScriptStatus.pending || (s.Status != ScriptStatus.completed && !_context.Allocations.Any(a => a.ScriptId == s.Id && a.AssignmentStatus))) &&
@@ -187,63 +186,49 @@ namespace API.Services
                         : $"No pending scripts found for university {universityId}. No allocation performed.");
                 }
 
-                // 3. Group pending scripts by ProjectId to enforce that ALL papers of a project must have assigned examiners
-                var scriptsByProject = pendingScripts
+                // 3. Evaluate readiness strictly per ProjectPaperId (sections configured + BatchId, QP PDF uploaded, examiners assigned)
+                var candidateProjectPapers = pendingScripts
                     .Where(s => s.ProjectPaper != null && s.ProjectPaper.ProjectId > 0)
-                    .GroupBy(s => s.ProjectPaper.ProjectId)
-                    .ToDictionary(g => g.Key, g => g.ToList());
+                    .Select(s => s.ProjectPaper!)
+                    .DistinctBy(pp => pp.Id)
+                    .ToList();
 
-                var eligibleScripts = new List<Script>();
-                var unassignedProjectsInfo = new List<string>();
-
-                // Batch fetch all ProjectPapers and PaperExaminers across all pending projects (eliminating N+1 query)
-                var projectIds = scriptsByProject.Keys.ToList();
-                var allPapersForProjects = await _context.ProjectPapers
-                    .Include(pp => pp.Paper)
-                    .Where(pp => projectIds.Contains(pp.ProjectId) && pp.IsActive)
-                    .ToListAsync();
-
-                var allProjectPaperIds = allPapersForProjects.Select(pp => pp.Id).ToList();
-                var allAssignedPaperExaminers = await _context.PaperExaminers
-                    .Where(pe => allProjectPaperIds.Contains(pe.ProjectPaperId) && pe.IsActive && pe.Examiner != null && pe.Examiner.IsActive)
+                var candidatePaperIds = candidateProjectPapers.Select(pp => pp.Id).ToList();
+                var assignedPaperIds = await _context.PaperExaminers
+                    .Where(pe => candidatePaperIds.Contains(pe.ProjectPaperId) && pe.IsActive && pe.Examiner != null && pe.Examiner.IsActive)
                     .Select(pe => pe.ProjectPaperId)
                     .Distinct()
                     .ToListAsync();
 
-                var assignedPaperIdSet = new HashSet<int>(allAssignedPaperExaminers);
-                var papersByProjectMap = allPapersForProjects
-                    .GroupBy(pp => pp.ProjectId)
-                    .ToDictionary(g => g.Key, g => g.ToList());
+                var assignedPaperIdSet = new HashSet<int>(assignedPaperIds);
+                var readyProjectPaperIds = new HashSet<int>();
+                var unreadyPapersInfo = new List<string>();
 
-                foreach (var (projId, projScripts) in scriptsByProject)
+                foreach (var pp in candidateProjectPapers)
                 {
-                    if (!papersByProjectMap.TryGetValue(projId, out var allPapersInProject) || !allPapersInProject.Any())
+                    var missingReasons = GetMissingReadinessReasons(pp, assignedPaperIdSet);
+                    if (missingReasons.Any())
                     {
+                        string label = FormatProjectPaperLabel(pp);
+                        string reasonText = string.Join(", ", missingReasons);
+                        unreadyPapersInfo.Add($"{label}: {reasonText}");
+                        _logger.LogInformation("Daily allocation skipped for {PaperLabel}: missing {Missing}",
+                            label, reasonText);
                         continue;
                     }
 
-                    // Crucial requirement: ONLY run when ALL papers of that project have an examiner assigned in PaperExaminers
-                    var missingExaminerPapers = allPapersInProject
-                        .Where(pp => !pp.IsExaminerAssigned && !assignedPaperIdSet.Contains(pp.Id))
-                        .ToList();
-
-                    if (missingExaminerPapers.Any())
-                    {
-                        var names = missingExaminerPapers.Select(pp => pp.Paper?.PaperName ?? pp.Paper?.PaperCode ?? $"Paper #{pp.PaperId}");
-                        unassignedProjectsInfo.Add($"Project #{projId}: examiner not assigned ({string.Join(", ", names)})");
-                        _logger.LogInformation("Daily allocation skipped for Project {ProjectId}: Not all papers have examiners assigned. Missing: {Missing}",
-                            projId, string.Join(", ", names));
-                        continue;
-                    }
-
-                    eligibleScripts.AddRange(projScripts);
+                    readyProjectPaperIds.Add(pp.Id);
                 }
+
+                var eligibleScripts = pendingScripts
+                    .Where(s => readyProjectPaperIds.Contains(s.ProjectPaperId))
+                    .ToList();
 
                 if (!eligibleScripts.Any())
                 {
-                    string info = unassignedProjectsInfo.Any()
-                        ? $" Cannot allocate: all papers of a project must have an assigned examiner, question paper PDF, and configured sections. Unready projects: {string.Join("; ", unassignedProjectsInfo)}."
-                        : " No eligible projects found where all papers have examiners, question paper PDF, and configured sections.";
+                    string info = unreadyPapersInfo.Any()
+                        ? $" Cannot allocate: each paper must have sections configured with a batch, a question paper PDF uploaded, and active examiners assigned. Unready papers: {string.Join("; ", unreadyPapersInfo)}."
+                        : " No eligible project papers found with configured sections/batch, question paper PDF, and assigned examiners.";
                     return (false, 0, reassignedCount, $"No scripts allocated for university {universityId}.{info}");
                 }
 
@@ -314,16 +299,15 @@ namespace API.Services
                 if (newAllocations.Any())
                 {
                     await _context.Allocations.AddRangeAsync(newAllocations);
-                    _context.Scripts.UpdateRange(updatedScripts);
                     await _context.SaveChangesAsync();
                 }
 
                 await transaction.CommitAsync();
 
                 string msg = $"Successfully allocated {totalAllocated} script(s) to examiners from PaperExaminers with daily limit {dailyLimit} and reassigned {reassignedCount} expired allocations (after {reassignmentHours}h limit).";
-                if (unassignedProjectsInfo.Any())
+                if (unreadyPapersInfo.Any())
                 {
-                    msg += $" Note: {unassignedProjectsInfo.Count} project(s) skipped because not all their papers have examiners assigned: {string.Join("; ", unassignedProjectsInfo)}.";
+                    msg += $" Note: {unreadyPapersInfo.Count} project paper(s) skipped because readiness requirements are incomplete: {string.Join("; ", unreadyPapersInfo)}.";
                 }
 
                 return (true, totalAllocated, reassignedCount, msg);
@@ -392,12 +376,8 @@ namespace API.Services
                     // Equal distribution crossed completion date:
                     // 1. Set assignmentstatus in allocation table as 0 (false) for scripts NOT in markings table
                     var expiredAllocations = await _context.Allocations
+                        .AsTracking()
                         .Include(a => a.Script)
-                            .ThenInclude(s => s.ProjectPaper)
-                                .ThenInclude(pp => pp.Paper)
-                        .Include(a => a.Script)
-                            .ThenInclude(s => s.ProjectPaper)
-                                .ThenInclude(pp => pp.Project)
                         .Where(a => a.AssignmentStatus &&
                                     (a.Deadline.HasValue ? a.Deadline.Value <= DateTime.UtcNow : a.AllocatedAt <= deadline) &&
                                     ((a.Script.ProjectPaper.Paper != null && a.Script.ProjectPaper.Paper.UniversityId == universityId) ||
@@ -446,11 +426,12 @@ namespace API.Services
                     deadline = newCompletionDate;
                 }
 
-                // 3. Find all active project papers for this university
+                // 3. Find all active project papers in active projects for this university
                 var allProjectPapers = await _context.ProjectPapers
                     .Include(pp => pp.Paper)
                     .Include(pp => pp.Project)
                     .Where(pp => pp.IsActive &&
+                                 (pp.Project == null || pp.Project.IsActive) &&
                                  ((pp.Paper != null && pp.Paper.UniversityId == universityId) ||
                                   (pp.Project != null && pp.Project.UniversityId == universityId)))
                     .ToListAsync();
@@ -460,12 +441,6 @@ namespace API.Services
                     return (true, 0, $"No active project papers found for university {universityId}.");
                 }
 
-                // Group project papers by ProjectId
-                var papersByProject = allProjectPapers
-                    .Where(pp => pp.ProjectId > 0)
-                    .GroupBy(pp => pp.ProjectId)
-                    .ToDictionary(g => g.Key, g => g.ToList());
-
                 var allProjectPaperIds = allProjectPapers.Select(pp => pp.Id).ToList();
                 var assignedPaperIds = await _context.PaperExaminers
                     .Where(pe => allProjectPaperIds.Contains(pe.ProjectPaperId) && pe.IsActive && pe.Examiner != null && pe.Examiner.IsActive)
@@ -473,33 +448,32 @@ namespace API.Services
                     .Distinct()
                     .ToListAsync();
 
+                var assignedPaperIdSet = new HashSet<int>(assignedPaperIds);
                 var eligibleProjectPaperIds = new List<int>();
-                var unassignedProjectsInfo = new List<string>();
+                var unreadyPapersInfo = new List<string>();
 
-                foreach (var (projId, papersInProj) in papersByProject)
+                // Evaluate readiness strictly per ProjectPaperId (sections configured + BatchId, QP PDF uploaded, examiners assigned)
+                foreach (var pp in allProjectPapers)
                 {
-                    // Crucial requirement: ONLY run when ALL papers of that project have an examiner assigned in PaperExaminers
-                    var missingExaminerPapers = papersInProj
-                        .Where(pp => !pp.IsExaminerAssigned && !assignedPaperIds.Contains(pp.Id))
-                        .ToList();
-
-                    if (missingExaminerPapers.Any())
+                    var missingReasons = GetMissingReadinessReasons(pp, assignedPaperIdSet);
+                    if (missingReasons.Any())
                     {
-                        var names = missingExaminerPapers.Select(pp => pp.Paper?.PaperName ?? pp.Paper?.PaperCode ?? $"Paper #{pp.PaperId}");
-                        unassignedProjectsInfo.Add($"Project #{projId}: examiners not assigned for {string.Join(", ", names)}");
-                        _logger.LogInformation("Equal distribution skipped for Project {ProjectId}: Not all papers have examiners assigned. Missing: {Missing}",
-                            projId, string.Join(", ", names));
+                        string label = FormatProjectPaperLabel(pp);
+                        string reasonText = string.Join(", ", missingReasons);
+                        unreadyPapersInfo.Add($"{label}: {reasonText}");
+                        _logger.LogInformation("Equal distribution skipped for {PaperLabel}: missing {Missing}",
+                            label, reasonText);
                         continue;
                     }
 
-                    eligibleProjectPaperIds.AddRange(papersInProj.Select(pp => pp.Id));
+                    eligibleProjectPaperIds.Add(pp.Id);
                 }
 
                 if (!eligibleProjectPaperIds.Any())
                 {
-                    string info = unassignedProjectsInfo.Any()
-                        ? $" Cannot allocate: all papers of a project must have an assigned examiner in PaperExaminers. Unassigned projects: {string.Join("; ", unassignedProjectsInfo)}."
-                        : " No eligible projects found where all papers have examiners.";
+                    string info = unreadyPapersInfo.Any()
+                        ? $" Cannot allocate: each paper must have sections configured with a batch, a question paper PDF uploaded, and active examiners assigned. Unready papers: {string.Join("; ", unreadyPapersInfo)}."
+                        : " No eligible project papers found with configured sections/batch, question paper PDF, and assigned examiners.";
                     return (false, 0, $"No scripts distributed for university {universityId}.{info}");
                 }
 
@@ -539,22 +513,12 @@ namespace API.Services
                     totalRebalanced += paperRebalanced;
                 }
 
-                if (allocationsToCancel.Any())
-                {
-                    _context.Allocations.UpdateRange(allocationsToCancel);
-                }
-
                 if (newAllocations.Any())
                 {
                     await _context.Allocations.AddRangeAsync(newAllocations);
                 }
 
-                if (updatedScripts.Any())
-                {
-                    _context.Scripts.UpdateRange(updatedScripts.DistinctBy(s => s.Id));
-                }
-
-                if (allocationsToCancel.Any() || newAllocations.Any() || updatedScripts.Any())
+                if (allocationsToCancel.Any() || newAllocations.Any() || updatedScripts.Any() || _context.ChangeTracker.HasChanges())
                 {
                     await _context.SaveChangesAsync();
                 }
@@ -563,7 +527,12 @@ namespace API.Services
 
                 if (totalAllocated == 0 && totalRebalanced == 0)
                 {
-                    return (true, 0, $"Equal distribution is active until {deadline:yyyy-MM-dd}. All scripts for eligible project papers are already equally distributed among assigned examiners.");
+                    string noChangeMsg = $"Equal distribution is active until {deadline:yyyy-MM-dd}. All scripts for eligible project papers are already equally distributed among assigned examiners.";
+                    if (unreadyPapersInfo.Any())
+                    {
+                        noChangeMsg += $" Note: {unreadyPapersInfo.Count} project paper(s) skipped because readiness requirements are incomplete: {string.Join("; ", unreadyPapersInfo)}.";
+                    }
+                    return (true, 0, noChangeMsg);
                 }
 
                 string msg = $"Successfully equally distributed {totalAllocated} script(s) (with {totalRebalanced} rebalanced) across assigned examiners with deadline {deadline:yyyy-MM-dd}.";
@@ -571,9 +540,9 @@ namespace API.Services
                 {
                     msg += $" (Reassigned {reassignedCount} expired allocations from crossed completion date).";
                 }
-                if (unassignedProjectsInfo.Any())
+                if (unreadyPapersInfo.Any())
                 {
-                    msg += $" Note: {unassignedProjectsInfo.Count} project(s) skipped because not all their papers have examiners assigned: {string.Join("; ", unassignedProjectsInfo)}.";
+                    msg += $" Note: {unreadyPapersInfo.Count} project paper(s) skipped because readiness requirements are incomplete: {string.Join("; ", unreadyPapersInfo)}.";
                 }
 
                 return (true, totalAllocated, msg);
@@ -606,13 +575,23 @@ namespace API.Services
             int localAllocated = 0;
             int localRebalanced = 0;
 
-            // 1. Fetch uncompleted scripts for this paper (include ProjectPaper so ProjectId is always available on allocations)
+            // 1. Fetch uncompleted scripts for this paper (include ProjectPaper so ProjectId and BatchId are available)
             var paperScripts = await _context.Scripts
+                .AsTracking()
                 .Include(s => s.ProjectPaper)
                 .Where(s => s.ProjectPaperId == projectPaperId && s.Status != ScriptStatus.completed)
                 .ToListAsync();
 
             if (!paperScripts.Any()) return (0, 0);
+
+            foreach (var ps in paperScripts)
+            {
+                if (!ps.BatchId.HasValue && ps.ProjectPaper?.BatchId != null)
+                {
+                    ps.BatchId = ps.ProjectPaper.BatchId;
+                    ps.UpdatedAt = DateTime.UtcNow;
+                }
+            }
 
             var scriptIds = paperScripts.Select(s => s.Id).ToList();
 
@@ -656,6 +635,7 @@ namespace API.Services
 
             // 5. Query active allocations for this paper
             var activeAllocations = await _context.Allocations
+                .AsTracking()
                 .Include(a => a.Script)
                 .Where(a => scriptIds.Contains(a.ScriptId) && a.AssignmentStatus)
                 .ToListAsync();
@@ -798,6 +778,10 @@ namespace API.Services
                         };
 
                         newAllocations.Add(newAlloc);
+                        if (!script.BatchId.HasValue && script.ProjectPaper?.BatchId != null)
+                        {
+                            script.BatchId = script.ProjectPaper.BatchId;
+                        }
                         script.Status = ScriptStatus.allocated;
                         script.UpdatedAt = now;
                         updatedScripts.Add(script);
@@ -846,6 +830,10 @@ namespace API.Services
                 };
 
                 newAllocations.Add(newAlloc);
+                if (!script.BatchId.HasValue && script.ProjectPaper?.BatchId != null)
+                {
+                    script.BatchId = script.ProjectPaper.BatchId;
+                }
                 script.Status = ScriptStatus.allocated;
                 script.UpdatedAt = now;
                 updatedScripts.Add(script);
@@ -936,6 +924,10 @@ namespace API.Services
                     };
 
                     newAllocations.Add(allocation);
+                    if (!script.BatchId.HasValue && script.ProjectPaper?.BatchId != null)
+                    {
+                        script.BatchId = script.ProjectPaper.BatchId;
+                    }
                     script.Status = ScriptStatus.allocated;
                     script.UpdatedAt = DateTime.UtcNow;
                     updatedScripts.Add(script);
@@ -964,6 +956,10 @@ namespace API.Services
                 };
 
                 newAllocations.Add(allocation);
+                if (!script.BatchId.HasValue && script.ProjectPaper?.BatchId != null)
+                {
+                    script.BatchId = script.ProjectPaper.BatchId;
+                }
                 script.Status = ScriptStatus.allocated;
                 script.UpdatedAt = DateTime.UtcNow;
                 updatedScripts.Add(script);
@@ -1012,11 +1008,13 @@ namespace API.Services
                     if (config.Type != null && config.Type.ToLower().Contains("equal"))
                     {
                         var res = await PerformEqualDistributionForUniversityAsync(uniId);
+                        if (!res.success) _logger.LogWarning("Equal distribution did not allocate for university {UniversityId}: {Message}", uniId, res.message);
                         totalAllocated += res.allocatedCount;
                     }
                     else if (config.Type != null && config.Type.ToLower().Contains("daily"))
                     {
                         var res = await PerformDailyAllocationForUniversityAsync(uniId);
+                        if (!res.success) _logger.LogWarning("Daily allocation did not allocate for university {UniversityId}: {Message}", uniId, res.message);
                         totalAllocated += res.allocatedCount;
                         totalReassigned += res.reassignedCount;
                     }
@@ -1141,6 +1139,26 @@ namespace API.Services
                     }
                 });
             }
+        }
+
+        private static List<string> GetMissingReadinessReasons(ProjectPaper pp, HashSet<int> assignedPaperIdSet)
+        {
+            var reasons = new List<string>();
+            if (!pp.IsSectionConfigured)
+                reasons.Add("sections not configured");
+            if (!pp.BatchId.HasValue || pp.BatchId.Value <= 0)
+                reasons.Add("batch not assigned (BatchId missing)");
+            if (string.IsNullOrWhiteSpace(pp.QuestionPaperPdfUrl))
+                reasons.Add("question paper PDF not uploaded");
+            if (!pp.IsExaminerAssigned || !assignedPaperIdSet.Contains(pp.Id))
+                reasons.Add("examiners not assigned");
+            return reasons;
+        }
+
+        private static string FormatProjectPaperLabel(ProjectPaper pp)
+        {
+            string paperName = pp.Paper?.PaperName ?? pp.Paper?.PaperCode ?? $"Paper #{pp.PaperId}";
+            return $"ProjectPaper #{pp.Id} (Project #{pp.ProjectId}, {paperName})";
         }
     }
 }

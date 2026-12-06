@@ -34,9 +34,120 @@ import {
 import apiCall from '../services/api';
 import projectService from '../services/projectService';
 import paperService from '../services/paperService';
+import subjectService from '../services/subjectService';
 import { useAuth } from '../context/AuthContext';
 import { encryptId, decryptId } from '../utils/encryption';
 import TablePagination from '../components/TablePagination';
+import ColumnFilter from '../components/ColumnFilter';
+
+const INITIAL_PAPER_COL_FILTERS = {
+  paperCode: '',
+  paperName: '',
+  subjectName: '',
+  catchNo: '',
+  maxMarks: '',
+  sectionBatch: '',
+  totalScripts: '',
+  completedScripts: '',
+  allocatedScripts: '',
+  pendingScripts: '',
+  examinerQuery: ''
+};
+
+const INITIAL_DEPT_COL_FILTERS = {
+  department: '',
+  total: '',
+  evaluated: '',
+  pending: '',
+  avgScore: '',
+  progress: ''
+};
+
+const INITIAL_EXAMINER_COL_FILTERS = {
+  examiner: '',
+  email: '',
+  paperCode: '',
+  paperName: '',
+  allocated: '',
+  evaluated: '',
+  notEvaluated: '',
+  status: '',
+  avgMarks: '',
+  accuracy: ''
+};
+
+const matchesTextFilter = (val, query) => {
+  const q = String(query || '').trim().toLowerCase();
+  if (!q) return true;
+  return String(val ?? '').toLowerCase().includes(q);
+};
+
+const matchesNumericFilter = (numericVal, query, textFallback = '') => {
+  const q = String(query || '').trim().toLowerCase();
+  if (!q) return true;
+
+  const hasValidNum = numericVal !== null && numericVal !== undefined && numericVal !== '' && !Number.isNaN(Number(numericVal));
+  const num = hasValidNum ? Number(numericVal) : NaN;
+
+  const opMatch = q.match(/^(>=|<=|>|<|=)\s*(-?\d+(?:\.\d+)?)\s*%?$/);
+  if (opMatch) {
+    if (!hasValidNum) return false;
+    const [, op, targetStr] = opMatch;
+    const target = Number(targetStr);
+    if (op === '>=') return num >= target;
+    if (op === '<=') return num <= target;
+    if (op === '>') return num > target;
+    if (op === '<') return num < target;
+    return num === target;
+  }
+
+  const rangeMatch = q.match(/^(-?\d+(?:\.\d+)?)\s*%?\s*-\s*(-?\d+(?:\.\d+)?)\s*%?$/);
+  if (rangeMatch) {
+    if (!hasValidNum) return false;
+    const min = Number(rangeMatch[1]);
+    const max = Number(rangeMatch[2]);
+    return num >= Math.min(min, max) && num <= Math.max(min, max);
+  }
+
+  const numStr = hasValidNum ? String(num) : '';
+  const fallbackStr = String(textFallback || '').toLowerCase();
+  return numStr.toLowerCase().includes(q) || fallbackStr.includes(q);
+};
+
+const matchesSectionBatchFilter = (paper, query) => {
+  const q = String(query || '').trim().toLowerCase();
+  if (!q) return true;
+  const isConfigured = Boolean(paper.isSectionConfigured || paper.isSectionsConfigured || paper.batchId);
+  if (q === 'configured') return isConfigured;
+  if (q === 'not configured' || q === 'not' || q === 'missing') return !isConfigured;
+  const batchText = isConfigured
+    ? (paper.batchId ? `batch ${paper.batchId} configured` : 'configured')
+    : 'not configured';
+  return batchText.includes(q) || (paper.batchId && String(paper.batchId).toLowerCase().includes(q));
+};
+
+const matchesExaminerColumnFilter = (examiners, query) => {
+  const q = String(query || '').trim().toLowerCase();
+  if (!q) return true;
+  const list = examiners || [];
+  if (q === 'not allotted' || q === 'unassigned' || q === 'none') return list.length === 0;
+  if (q === 'allotted' || q === 'assigned') return list.length > 0;
+  if (list.length === 0) return 'not allotted'.includes(q);
+  return list.some(e =>
+    (e.name || '').toLowerCase().includes(q) ||
+    (e.email || '').toLowerCase().includes(q) ||
+    `examiner #${e.id}`.includes(q)
+  );
+};
+
+const compareValues = (a, b, order = 'asc') => {
+  const dir = order === 'desc' ? -1 : 1;
+  const numA = typeof a === 'number' ? a : parseFloat(String(a ?? '').replace('%', ''));
+  const numB = typeof b === 'number' ? b : parseFloat(String(b ?? '').replace('%', ''));
+  const bothNumeric = !Number.isNaN(numA) && !Number.isNaN(numB) && /^[\d.\s%-]+$/.test(String(a ?? '')) && /^[\d.\s%-]+$/.test(String(b ?? ''));
+  if (bothNumeric) return (numA - numB) * dir;
+  return String(a ?? '').localeCompare(String(b ?? ''), undefined, { numeric: true, sensitivity: 'base' }) * dir;
+};
 
 export default function Reports() {
   const [searchParams, setSearchParams] = useSearchParams();
@@ -75,6 +186,7 @@ export default function Reports() {
   const [qpFilter, setQpFilter] = useState('all'); // 'all' | 'uploaded' | 'missing'
   const [sectionFilter, setSectionFilter] = useState('all'); // 'all' | 'configured' | 'missing'
   const [examinerFilter, setExaminerFilter] = useState('all'); // 'all' | 'assigned' | 'unassigned'
+  const [paperColFilters, setPaperColFilters] = useState(INITIAL_PAPER_COL_FILTERS);
 
   // ── Modals State ───────────────────────────────────────────────────────────
   const [detailPaper, setDetailPaper] = useState(null);
@@ -84,8 +196,63 @@ export default function Reports() {
   // ── Department & Examiner Reports State ────────────────────────────────────
   const [deptStats, setDeptStats] = useState([]);
   const [loadingDept, setLoadingDept] = useState(false);
+  const [deptColFilters, setDeptColFilters] = useState(INITIAL_DEPT_COL_FILTERS);
+  const [deptSortField, setDeptSortField] = useState('');
+  const [deptSortOrder, setDeptSortOrder] = useState('asc');
+  const [deptPage, setDeptPage] = useState(1);
+  const [deptPageSize, setDeptPageSize] = useState(10);
+
   const [examinerStats, setExaminerStats] = useState([]);
   const [loadingExaminer, setLoadingExaminer] = useState(false);
+  const [examinerProjects, setExaminerProjects] = useState([]);
+  const [examinerSubjects, setExaminerSubjects] = useState([]);
+  const [examinerProjectFilter, setExaminerProjectFilter] = useState('');
+  const [examinerSubjectFilter, setExaminerSubjectFilter] = useState('');
+  const [examinerColFilters, setExaminerColFilters] = useState(INITIAL_EXAMINER_COL_FILTERS);
+  const [examinerSortField, setExaminerSortField] = useState('');
+  const [examinerSortOrder, setExaminerSortOrder] = useState('asc');
+  const [examinerPage, setExaminerPage] = useState(1);
+  const [examinerPageSize, setExaminerPageSize] = useState(10);
+
+  const hasAnyPaperColFilter = useMemo(
+    () => Object.values(paperColFilters).some(v => String(v || '').trim() !== ''),
+    [paperColFilters]
+  );
+
+  const hasAnyDeptColFilter = useMemo(
+    () => Object.values(deptColFilters).some(v => String(v || '').trim() !== ''),
+    [deptColFilters]
+  );
+
+  const hasAnyExaminerColFilter = useMemo(
+    () => Object.values(examinerColFilters).some(v => String(v || '').trim() !== ''),
+    [examinerColFilters]
+  );
+
+  const setPaperColFilter = useCallback((key, val) => {
+    setPaperColFilters(prev => ({ ...prev, [key]: val }));
+    setPage(1);
+  }, []);
+
+  const setDeptColFilter = useCallback((key, val) => {
+    setDeptColFilters(prev => ({ ...prev, [key]: val }));
+    setDeptPage(1);
+  }, []);
+
+  const setExaminerColFilter = useCallback((key, val) => {
+    setExaminerColFilters(prev => ({ ...prev, [key]: val }));
+    setExaminerPage(1);
+  }, []);
+
+  const clearAllPaperFilters = useCallback(() => {
+    setSearch('');
+    setDebouncedSearch('');
+    setQpFilter('all');
+    setSectionFilter('all');
+    setExaminerFilter('all');
+    setPaperColFilters(INITIAL_PAPER_COL_FILTERS);
+    setPage(1);
+  }, []);
 
   // ── Search Debounce ────────────────────────────────────────────────────────
   useEffect(() => {
@@ -154,29 +321,49 @@ export default function Reports() {
 
     try {
       setLoadingPapers(true);
-      const queryParams = new URLSearchParams({
-        projectId: selectedProjectId,
-        page,
-        pageSize,
-        search: debouncedSearch,
-        sortField: sortField || 'paperNumber',
-        sortOrder: sortOrder || 'asc',
-      });
+      const buildQueryParams = (targetPage, targetPageSize) => {
+        const queryParams = new URLSearchParams({
+          projectId: selectedProjectId,
+          page: targetPage,
+          pageSize: targetPageSize,
+          search: debouncedSearch,
+          sortField: sortField || 'paperNumber',
+          sortOrder: sortOrder || 'asc',
+        });
 
-      if (qpFilter === 'uploaded') queryParams.append('qpStatus', 'uploaded');
-      else if (qpFilter === 'missing') queryParams.append('qpStatus', 'missing');
+        if (qpFilter === 'uploaded') queryParams.append('qpStatus', 'uploaded');
+        else if (qpFilter === 'missing') queryParams.append('qpStatus', 'missing');
 
-      if (sectionFilter === 'configured') queryParams.append('statusFilter', 'ready_for_allocation');
-      else if (sectionFilter === 'missing') queryParams.append('statusFilter', 'unconfigured');
+        if (sectionFilter === 'configured') queryParams.append('statusFilter', 'ready_for_allocation');
+        else if (sectionFilter === 'missing') queryParams.append('statusFilter', 'unconfigured');
 
-      if (examinerFilter === 'assigned') queryParams.append('examinerFilter', 'allotted');
-      else if (examinerFilter === 'unassigned') queryParams.append('examinerFilter', 'not_allotted');
+        if (examinerFilter === 'assigned') queryParams.append('examinerFilter', 'allotted');
+        else if (examinerFilter === 'unassigned') queryParams.append('examinerFilter', 'not_allotted');
 
-      const res = await apiCall(`/papers/dashboard-stats?${queryParams.toString()}`);
-      if (res) {
-        setPapers(res.items || []);
-        setTotalCount(res.totalCount || 0);
-        setTotalPages(res.totalPages || 1);
+        return queryParams;
+      };
+
+      if (hasAnyPaperColFilter) {
+        // Fetch all matching server pages so client column filters cover every row in the project
+        const firstRes = await apiCall(`/papers/dashboard-stats?${buildQueryParams(1, 100).toString()}`);
+        let allItems = firstRes?.items || [];
+        const serverTotalPages = firstRes?.totalPages || 1;
+        for (let p = 2; p <= serverTotalPages; p++) {
+          const nextRes = await apiCall(`/papers/dashboard-stats?${buildQueryParams(p, 100).toString()}`);
+          if (nextRes?.items?.length) {
+            allItems = allItems.concat(nextRes.items);
+          }
+        }
+        setPapers(allItems);
+        setTotalCount(allItems.length);
+        setTotalPages(Math.max(1, Math.ceil(allItems.length / pageSize)));
+      } else {
+        const res = await apiCall(`/papers/dashboard-stats?${buildQueryParams(page, pageSize).toString()}`);
+        if (res) {
+          setPapers(res.items || []);
+          setTotalCount(res.totalCount || 0);
+          setTotalPages(res.totalPages || 1);
+        }
       }
     } catch (err) {
       console.error('Failed to load papers report:', err);
@@ -186,7 +373,7 @@ export default function Reports() {
     } finally {
       setLoadingPapers(false);
     }
-  }, [selectedProjectId, reportType, page, pageSize, debouncedSearch, sortField, sortOrder, qpFilter, sectionFilter, examinerFilter]);
+  }, [selectedProjectId, reportType, page, pageSize, debouncedSearch, sortField, sortOrder, qpFilter, sectionFilter, examinerFilter, hasAnyPaperColFilter]);
 
   useEffect(() => {
     fetchPapers();
@@ -213,12 +400,70 @@ export default function Reports() {
     fetchDeptStats();
   }, [fetchDeptStats]);
 
+  // ── Fetch Projects & Subjects for Examiner Report Filters ──────────────────
+  useEffect(() => {
+    if (reportType !== 'examiner') return;
+    let cancelled = false;
+
+    const loadExaminerProjects = async () => {
+      try {
+        const res = await projectService.getAllProjects(targetUniversityId, { pageSize: 200 });
+        if (!cancelled) {
+          const items = res?.items || (Array.isArray(res) ? res : []);
+          setExaminerProjects(items);
+        }
+      } catch (err) {
+        console.error('Failed to load projects for examiner filter:', err);
+        if (!cancelled) setExaminerProjects([]);
+      }
+    };
+
+    loadExaminerProjects();
+    return () => { cancelled = true; };
+  }, [reportType, targetUniversityId]);
+
+  useEffect(() => {
+    if (reportType !== 'examiner') return;
+    let cancelled = false;
+
+    const loadExaminerSubjects = async () => {
+      try {
+        let res;
+        if (examinerProjectFilter) {
+          res = await subjectService.getSubjectByProject(examinerProjectFilter);
+        } else if (targetUniversityId) {
+          res = await subjectService.getSubjectByUniversity(targetUniversityId, { pageSize: 200 });
+        } else {
+          res = await subjectService.getAllSubjects({ pageSize: 200 });
+        }
+        if (!cancelled) {
+          const items = res?.items || (Array.isArray(res) ? res : []);
+          setExaminerSubjects(items);
+          if (examinerSubjectFilter && !items.some(s => String(s.subjectId) === String(examinerSubjectFilter))) {
+            setExaminerSubjectFilter('');
+          }
+        }
+      } catch (err) {
+        console.error('Failed to load subjects for examiner filter:', err);
+        if (!cancelled) setExaminerSubjects([]);
+      }
+    };
+
+    loadExaminerSubjects();
+    return () => { cancelled = true; };
+  }, [reportType, targetUniversityId, examinerProjectFilter]);
+
   // ── Fetch Examiner Stats ───────────────────────────────────────────────────
   const fetchExaminerStats = useCallback(async () => {
     if (reportType !== 'examiner') return;
     try {
       setLoadingExaminer(true);
-      const res = await apiCall('/reports/examiner-performance');
+      const params = new URLSearchParams();
+      if (targetUniversityId) params.append('universityId', targetUniversityId);
+      if (examinerProjectFilter) params.append('projectId', examinerProjectFilter);
+      if (examinerSubjectFilter) params.append('subjectId', examinerSubjectFilter);
+      const qs = params.toString();
+      const res = await apiCall(`/reports/examiner-performance${qs ? `?${qs}` : ''}`);
       if (res && res.success) {
         setExaminerStats(res.data || []);
       }
@@ -228,11 +473,173 @@ export default function Reports() {
     } finally {
       setLoadingExaminer(false);
     }
-  }, [reportType]);
+  }, [reportType, targetUniversityId, examinerProjectFilter, examinerSubjectFilter]);
 
   useEffect(() => {
     fetchExaminerStats();
   }, [fetchExaminerStats]);
+
+  // ── Filtered & Paginated Papers (with Column Filters) ─────────────────────
+  const filteredPapers = useMemo(() => {
+    if (!hasAnyPaperColFilter) return papers;
+    return papers.filter((paper) => {
+      const subjectLabel = paper.subjectName || (paper.subjectNames?.length > 0 ? paper.subjectNames.join(', ') : '');
+      const total = paper.totalScripts || 0;
+      const evaluated = paper.completedScripts || 0;
+      const evalPct = total > 0 ? Math.round((evaluated / total) * 100) : 0;
+
+      if (!matchesTextFilter(paper.paperCode || '-', paperColFilters.paperCode)) return false;
+      if (!matchesTextFilter(paper.paperName || '-', paperColFilters.paperName)) return false;
+      if (!matchesTextFilter(subjectLabel || '-', paperColFilters.subjectName)) return false;
+      if (!matchesTextFilter(paper.catchNo || '-', paperColFilters.catchNo)) return false;
+
+      if (paperColFilters.maxMarks.trim()) {
+        const marksText = `${paper.maxMarks || 0}m ${paper.totalQuestions || 0} questions`;
+        const matchesMarks = matchesNumericFilter(paper.maxMarks || 0, paperColFilters.maxMarks, marksText);
+        const matchesQs = matchesNumericFilter(paper.totalQuestions || 0, paperColFilters.maxMarks, marksText);
+        if (!matchesMarks && !matchesQs) return false;
+      }
+
+      if (!matchesSectionBatchFilter(paper, paperColFilters.sectionBatch)) return false;
+      if (!matchesNumericFilter(total, paperColFilters.totalScripts)) return false;
+      if (!matchesNumericFilter(evaluated, paperColFilters.completedScripts, `${evaluated} (${evalPct}%)`)) return false;
+      if (!matchesNumericFilter(paper.allocatedScripts || 0, paperColFilters.allocatedScripts)) return false;
+      if (!matchesNumericFilter(paper.pendingScripts || 0, paperColFilters.pendingScripts)) return false;
+      if (!matchesExaminerColumnFilter(paper.assignedExaminers, paperColFilters.examinerQuery)) return false;
+
+      return true;
+    });
+  }, [papers, paperColFilters, hasAnyPaperColFilter]);
+
+  const effectiveTotalCount = hasAnyPaperColFilter ? filteredPapers.length : totalCount;
+  const effectiveTotalPages = hasAnyPaperColFilter ? Math.max(1, Math.ceil(filteredPapers.length / pageSize)) : totalPages;
+  const displayedPapers = useMemo(() => {
+    if (!hasAnyPaperColFilter) return papers;
+    const start = (page - 1) * pageSize;
+    return filteredPapers.slice(start, start + pageSize);
+  }, [hasAnyPaperColFilter, papers, filteredPapers, page, pageSize]);
+
+  // ── Filtered & Sorted Department Stats ─────────────────────────────────────
+  const filteredDeptStats = useMemo(() => {
+    const filtered = deptStats.filter((dept) => {
+      if (!matchesTextFilter(dept.department, deptColFilters.department)) return false;
+      if (!matchesNumericFilter(dept.total, deptColFilters.total)) return false;
+      if (!matchesNumericFilter(dept.evaluated, deptColFilters.evaluated)) return false;
+      if (!matchesNumericFilter(dept.pending, deptColFilters.pending)) return false;
+      if (!matchesNumericFilter(dept.avgScore, deptColFilters.avgScore, `${dept.avgScore}%`)) return false;
+      if (!matchesNumericFilter(dept.progress, deptColFilters.progress, `${dept.progress}%`)) return false;
+      return true;
+    });
+
+    if (!deptSortField) return filtered;
+    return [...filtered].sort((a, b) => compareValues(a[deptSortField], b[deptSortField], deptSortOrder));
+  }, [deptStats, deptColFilters, deptSortField, deptSortOrder]);
+
+  const deptTotalCount = filteredDeptStats.length;
+  const deptTotalPages = Math.max(1, Math.ceil(deptTotalCount / deptPageSize));
+  const displayedDeptStats = useMemo(() => {
+    const start = (deptPage - 1) * deptPageSize;
+    return filteredDeptStats.slice(start, start + deptPageSize);
+  }, [filteredDeptStats, deptPage, deptPageSize]);
+
+  useEffect(() => {
+    if (!loadingDept && deptPage > deptTotalPages) {
+      setDeptPage(deptTotalPages);
+    }
+  }, [loadingDept, deptPage, deptTotalPages]);
+
+  // ── Filtered & Sorted Examiner Stats ───────────────────────────────────────
+  const filteredExaminerStats = useMemo(() => {
+    const filtered = examinerStats.filter((ex) => {
+      const evaluatedVal = ex.evaluated ?? ex.scriptsEvaluated ?? 0;
+      const allocatedVal = ex.allocated ?? evaluatedVal;
+      const notEvaluatedVal = ex.notEvaluated ?? Math.max(0, allocatedVal - evaluatedVal);
+      const statusVal = ex.status || (allocatedVal === 0 ? 'Unassigned' : notEvaluatedVal === 0 ? 'Completed' : evaluatedVal > 0 ? 'In Progress' : 'Pending');
+
+      if (!matchesTextFilter(ex.examiner, examinerColFilters.examiner)) return false;
+      if (!matchesTextFilter(ex.email || '-', examinerColFilters.email)) return false;
+      if (!matchesTextFilter(ex.paperCode || '-', examinerColFilters.paperCode)) return false;
+      if (!matchesTextFilter(ex.paperName || '-', examinerColFilters.paperName)) return false;
+      if (!matchesNumericFilter(allocatedVal, examinerColFilters.allocated)) return false;
+      if (!matchesNumericFilter(evaluatedVal, examinerColFilters.evaluated)) return false;
+      if (!matchesNumericFilter(notEvaluatedVal, examinerColFilters.notEvaluated)) return false;
+      if (examinerColFilters.status.trim() && statusVal.toLowerCase() !== examinerColFilters.status.trim().toLowerCase()) return false;
+      if (!matchesNumericFilter(ex.avgMarks, examinerColFilters.avgMarks)) return false;
+      if (examinerColFilters.accuracy.trim()) {
+        const accStr = String(ex.accuracy ?? '');
+        const numericAcc = accStr.toUpperCase() === 'N/A' ? NaN : parseFloat(accStr.replace('%', ''));
+        if (!matchesNumericFilter(numericAcc, examinerColFilters.accuracy, accStr)) return false;
+      }
+      return true;
+    });
+
+    if (!examinerSortField) return filtered;
+    return [...filtered].sort((a, b) => compareValues(a[examinerSortField], b[examinerSortField], examinerSortOrder));
+  }, [examinerStats, examinerColFilters, examinerSortField, examinerSortOrder]);
+
+  const clearAllExaminerFilters = useCallback(() => {
+    setExaminerProjectFilter('');
+    setExaminerSubjectFilter('');
+    setExaminerColFilters(INITIAL_EXAMINER_COL_FILTERS);
+    setExaminerPage(1);
+  }, []);
+
+  const handleExportExaminerCSV = useCallback(() => {
+    if (!filteredExaminerStats || filteredExaminerStats.length === 0) return;
+    const headers = [
+      'Examiner Name',
+      'Email',
+      'Paper Code',
+      'Paper Name',
+      'Allocated',
+      'Evaluated',
+      'Not Evaluated',
+      'Status',
+      'Avg Marks',
+      'Accuracy'
+    ];
+    const rows = filteredExaminerStats.map((ex) => {
+      const evaluatedVal = ex.evaluated ?? ex.scriptsEvaluated ?? 0;
+      const allocatedVal = ex.allocated ?? evaluatedVal;
+      const notEvaluatedVal = ex.notEvaluated ?? Math.max(0, allocatedVal - evaluatedVal);
+      const statusVal = ex.status || (allocatedVal === 0 ? 'Unassigned' : notEvaluatedVal === 0 ? 'Completed' : evaluatedVal > 0 ? 'In Progress' : 'Pending');
+      return [
+        `"${(ex.examiner || '').replace(/"/g, '""')}"`,
+        `"${(ex.email || '-').replace(/"/g, '""')}"`,
+        `"${(ex.paperCode || '-').replace(/"/g, '""')}"`,
+        `"${(ex.paperName || '-').replace(/"/g, '""')}"`,
+        allocatedVal,
+        evaluatedVal,
+        notEvaluatedVal,
+        `"${statusVal}"`,
+        ex.avgMarks ?? 0,
+        `"${ex.accuracy ?? 'N/A'}"`
+      ];
+    });
+    const csvContent = [headers.join(','), ...rows.map(r => r.join(','))].join('\n');
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.setAttribute('href', url);
+    link.setAttribute('download', `Examiner_PaperCode_Report_${new Date().toISOString().slice(0, 10)}.csv`);
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+  }, [filteredExaminerStats]);
+
+  const examinerTotalCount = filteredExaminerStats.length;
+  const examinerTotalPages = Math.max(1, Math.ceil(examinerTotalCount / examinerPageSize));
+  const displayedExaminerStats = useMemo(() => {
+    const start = (examinerPage - 1) * examinerPageSize;
+    return filteredExaminerStats.slice(start, start + examinerPageSize);
+  }, [filteredExaminerStats, examinerPage, examinerPageSize]);
+
+  useEffect(() => {
+    if (!loadingExaminer && examinerPage > examinerTotalPages) {
+      setExaminerPage(examinerTotalPages);
+    }
+  }, [loadingExaminer, examinerPage, examinerTotalPages]);
 
   // ── Current Selected Project Object ────────────────────────────────────────
   const currentProject = useMemo(() => {
@@ -241,9 +648,10 @@ export default function Reports() {
 
   // ── Aggregate Project Summary Metrics ──────────────────────────────────────
   const summaryStats = useMemo(() => {
-    if (!papers || papers.length === 0) {
+    const activeRows = filteredPapers;
+    if (!activeRows || activeRows.length === 0) {
       return {
-        totalPapers: totalCount,
+        totalPapers: effectiveTotalCount,
         totalScripts: 0,
         evaluatedScripts: 0,
         allocatedScripts: 0,
@@ -255,17 +663,17 @@ export default function Reports() {
       };
     }
 
-    const totalScripts = papers.reduce((sum, p) => sum + (p.totalScripts || 0), 0);
-    const evaluatedScripts = papers.reduce((sum, p) => sum + (p.completedScripts || 0), 0);
-    const allocatedScripts = papers.reduce((sum, p) => sum + (p.allocatedScripts || 0), 0);
-    const pendingScripts = papers.reduce((sum, p) => sum + (p.pendingScripts || 0), 0);
+    const totalScripts = activeRows.reduce((sum, p) => sum + (p.totalScripts || 0), 0);
+    const evaluatedScripts = activeRows.reduce((sum, p) => sum + (p.completedScripts || 0), 0);
+    const allocatedScripts = activeRows.reduce((sum, p) => sum + (p.allocatedScripts || 0), 0);
+    const pendingScripts = activeRows.reduce((sum, p) => sum + (p.pendingScripts || 0), 0);
     const evaluatedPct = totalScripts > 0 ? Math.round((evaluatedScripts / totalScripts) * 100) : 0;
-    const sectionsConfiguredCount = papers.filter(p => p.isSectionConfigured || p.isSectionsConfigured || p.batchId).length;
-    const qpUploadedCount = papers.filter(p => !!p.questionPaperPdfUrl).length;
-    const examinersAssignedCount = papers.filter(p => p.assignedExaminers && p.assignedExaminers.length > 0).length;
+    const sectionsConfiguredCount = activeRows.filter(p => p.isSectionConfigured || p.isSectionsConfigured || p.batchId).length;
+    const qpUploadedCount = activeRows.filter(p => !!p.questionPaperPdfUrl).length;
+    const examinersAssignedCount = activeRows.filter(p => p.assignedExaminers && p.assignedExaminers.length > 0).length;
 
     return {
-      totalPapers: totalCount,
+      totalPapers: effectiveTotalCount,
       totalScripts,
       evaluatedScripts,
       allocatedScripts,
@@ -275,7 +683,7 @@ export default function Reports() {
       qpUploadedCount,
       examinersAssignedCount
     };
-  }, [papers, totalCount]);
+  }, [filteredPapers, effectiveTotalCount]);
 
   // ── Sorting Toggle ─────────────────────────────────────────────────────────
   const handleSort = (field) => {
@@ -299,6 +707,46 @@ export default function Reports() {
     );
   };
 
+  const handleDeptSort = (field) => {
+    if (deptSortField === field) {
+      setDeptSortOrder(prev => (prev === 'asc' ? 'desc' : 'asc'));
+    } else {
+      setDeptSortField(field);
+      setDeptSortOrder('asc');
+    }
+  };
+
+  const renderDeptSortIndicator = (field) => {
+    if (deptSortField !== field) {
+      return <ArrowUpDown size={11} className="text-gray-300 ml-1 inline shrink-0" />;
+    }
+    return deptSortOrder === 'asc' ? (
+      <ArrowUp size={11} className="text-teal-600 ml-1 inline shrink-0" />
+    ) : (
+      <ArrowDown size={11} className="text-teal-600 ml-1 inline shrink-0" />
+    );
+  };
+
+  const handleExaminerSort = (field) => {
+    if (examinerSortField === field) {
+      setExaminerSortOrder(prev => (prev === 'asc' ? 'desc' : 'asc'));
+    } else {
+      setExaminerSortField(field);
+      setExaminerSortOrder('asc');
+    }
+  };
+
+  const renderExaminerSortIndicator = (field) => {
+    if (examinerSortField !== field) {
+      return <ArrowUpDown size={11} className="text-gray-300 ml-1 inline shrink-0" />;
+    }
+    return examinerSortOrder === 'asc' ? (
+      <ArrowUp size={11} className="text-teal-600 ml-1 inline shrink-0" />
+    ) : (
+      <ArrowDown size={11} className="text-teal-600 ml-1 inline shrink-0" />
+    );
+  };
+
   // ── PDF URL Formatter ──────────────────────────────────────────────────────
   const getPdfUrl = (rawUrl) => {
     if (!rawUrl) return '';
@@ -309,7 +757,7 @@ export default function Reports() {
 
   // ── CSV Export Function ────────────────────────────────────────────────────
   const handleExportCSV = () => {
-    if (!papers || papers.length === 0) return;
+    if (!filteredPapers || filteredPapers.length === 0) return;
 
     const headers = [
       'Paper Code',
@@ -328,7 +776,7 @@ export default function Reports() {
       'Assigned Examiners'
     ];
 
-    const rows = papers.map(p => {
+    const rows = filteredPapers.map(p => {
       const examiners = (p.assignedExaminers || []).map(e => e.name || e.email || `Examiner #${e.id}`).join('; ');
       return [
         `"${p.paperCode || ''}"`,
@@ -362,9 +810,10 @@ export default function Reports() {
   };
 
   return (
-    <div className="space-y-6">
-      {/* ── TOP HEADER (OSM Portal Standard Card) ────────────────────────── */}
-      <div className="bg-white rounded-2xl border border-gray-100 shadow-xs p-4 sm:p-5 flex flex-col lg:flex-row items-start lg:items-center justify-between gap-4">
+    <div className="min-h-screen bg-transparent w-full max-w-full min-w-0 px-4 py-3 lg:px-8 lg:py-4">
+      <div className="w-full max-w-full min-w-0 space-y-4">
+        {/* ── TOP HEADER (OSM Portal Standard Card) ────────────────────────── */}
+        <div className="bg-white rounded-2xl border border-gray-100 shadow-sm p-4 sm:p-5 flex flex-col lg:flex-row items-start lg:items-center justify-between gap-4">
         {/* Left: Identity Badge & Title */}
         <div className="flex items-center gap-3.5 min-w-0">
           <div className="w-12 h-12 rounded-xl bg-teal-50 border border-teal-100 flex items-center justify-center text-teal-700 shadow-xs shrink-0">
@@ -440,9 +889,9 @@ export default function Reports() {
               </p>
             </div>
           ) : (
-            <div className="space-y-6">
+            <div className="space-y-4 w-full max-w-full min-w-0">
               {/* ── PAPERS EVALUATION AUDIT TABLE CARD ────────────────────── */}
-              <div className="bg-white rounded-2xl border border-gray-100 shadow-xs overflow-hidden">
+              <div className="bg-white rounded-2xl border border-gray-100 shadow-sm overflow-hidden w-full max-w-full min-w-0">
                 {/* Search & Action Bar */}
                 <div className="p-4 border-b border-gray-100 flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-3 bg-white">
                   {/* Left: Search input & Project Dropdown */}
@@ -532,10 +981,23 @@ export default function Reports() {
                       <option value="unassigned">Examiners: Not Allotted</option>
                     </select>
 
+                    {/* Clear Column Filters */}
+                    {(hasAnyPaperColFilter || qpFilter !== 'all' || sectionFilter !== 'all' || examinerFilter !== 'all' || search.trim() !== '') && (
+                      <button
+                        type="button"
+                        onClick={clearAllPaperFilters}
+                        className="flex items-center gap-1 px-2.5 py-2 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-xl text-xs font-bold transition cursor-pointer"
+                        title="Clear all filters"
+                      >
+                        <X size={12} />
+                        <span>Clear Filters</span>
+                      </button>
+                    )}
+
                     {/* Export to CSV */}
                     <button
                       onClick={handleExportCSV}
-                      disabled={papers.length === 0}
+                      disabled={filteredPapers.length === 0}
                       className="flex items-center gap-1.5 px-3.5 py-2 bg-teal-700 hover:bg-teal-800 disabled:opacity-50 text-white rounded-xl text-xs font-bold transition shadow-2xs cursor-pointer"
                       title="Export this report to CSV"
                     >
@@ -557,8 +1019,8 @@ export default function Reports() {
                 {/* ── TOP PAGINATION ── */}
                 <TablePagination
                   page={page}
-                  totalPages={totalPages}
-                  totalCount={totalCount}
+                  totalPages={effectiveTotalPages}
+                  totalCount={effectiveTotalCount}
                   pageSize={pageSize}
                   setPage={setPage}
                   setPageSize={setPageSize}
@@ -566,63 +1028,132 @@ export default function Reports() {
                 />
 
                 {/* Table Container */}
-                <div className="overflow-x-auto whitespace-nowrap min-h-[300px]">
+                <div className="w-full max-w-full overflow-x-auto whitespace-nowrap custom-scrollbar">
                   {loadingPapers ? (
                     <div className="p-16 text-center">
                       <div className="w-8 h-8 border-3 border-teal-600 border-t-transparent rounded-full animate-spin mx-auto mb-3"></div>
                       <p className="text-xs font-bold text-gray-500">Loading paper evaluation report...</p>
                     </div>
-                  ) : papers.length === 0 ? (
-                    <div className="p-16 text-center space-y-2">
-                      <p className="text-sm font-black text-gray-700">No papers found</p>
-                      <p className="text-xs text-gray-400">Try adjusting your search or filter options</p>
-                    </div>
                   ) : (
                     <table className="w-full text-left border-collapse text-xs">
                       <thead>
                         <tr className="bg-gray-50 border-b border-gray-200 text-[10px] font-black text-gray-500 uppercase tracking-wider select-none">
-                          <th className="py-3 px-4 w-12 text-center">#</th>
-                          <th className="py-3 px-4 cursor-pointer hover:text-teal-700" onClick={() => handleSort('paperCode')}>
-                            Paper Code {renderSortIndicator('paperCode')}
+                          <th className="py-3 px-3 w-12 min-w-[48px] max-w-[48px] text-center sticky left-0 z-20 bg-gray-50">#</th>
+                          <th className="py-3 px-4 cursor-pointer hover:text-teal-700 sticky left-12 z-20 bg-gray-50 border-r border-gray-200/90 shadow-[2px_0_6px_-2px_rgba(0,0,0,0.06)]" onClick={() => handleSort('paperCode')}>
+                            <div className="inline-flex items-center">
+                              <span>Paper Code</span>
+                              {renderSortIndicator('paperCode')}
+                              <ColumnFilter columnKey="paperCode" currentFilter={paperColFilters.paperCode} setFilter={setPaperColFilter} placeholder="Filter paper code..." title="Filter by Paper Code" />
+                            </div>
                           </th>
                           <th className="py-3 px-4 cursor-pointer hover:text-teal-700" onClick={() => handleSort('paperName')}>
-                            Paper Name {renderSortIndicator('paperName')}
+                            <div className="inline-flex items-center">
+                              <span>Paper Name</span>
+                              {renderSortIndicator('paperName')}
+                              <ColumnFilter columnKey="paperName" currentFilter={paperColFilters.paperName} setFilter={setPaperColFilter} placeholder="Filter paper name..." title="Filter by Paper Name" />
+                            </div>
                           </th>
                           <th className="py-3 px-4 cursor-pointer hover:text-teal-700" onClick={() => handleSort('subjectName')}>
-                            Subject {renderSortIndicator('subjectName')}
+                            <div className="inline-flex items-center">
+                              <span>Subject</span>
+                              {renderSortIndicator('subjectName')}
+                              <ColumnFilter columnKey="subjectName" currentFilter={paperColFilters.subjectName} setFilter={setPaperColFilter} placeholder="Filter subject..." title="Filter by Subject" />
+                            </div>
                           </th>
                           <th className="py-3 px-4 cursor-pointer hover:text-teal-700" onClick={() => handleSort('catchNo')}>
-                            Catch No {renderSortIndicator('catchNo')}
+                            <div className="inline-flex items-center">
+                              <span>Catch No</span>
+                              {renderSortIndicator('catchNo')}
+                              <ColumnFilter columnKey="catchNo" currentFilter={paperColFilters.catchNo} setFilter={setPaperColFilter} placeholder="Filter catch no..." title="Filter by Catch No" />
+                            </div>
                           </th>
                           <th className="py-3 px-4 text-center cursor-pointer hover:text-teal-700" onClick={() => handleSort('maxMarks')}>
-                            Max Marks / Qs {renderSortIndicator('maxMarks')}
+                            <div className="inline-flex items-center justify-center">
+                              <span>Max Marks / Qs</span>
+                              {renderSortIndicator('maxMarks')}
+                              <ColumnFilter columnKey="maxMarks" currentFilter={paperColFilters.maxMarks} setFilter={setPaperColFilter} placeholder="e.g. 100, >50, 25..." title="Filter by Max Marks or Questions" />
+                            </div>
                           </th>
                           <th className="py-3 px-4 text-center cursor-pointer hover:text-teal-700" onClick={() => handleSort('batchId')}>
-                            Section Batch {renderSortIndicator('batchId')}
+                            <div className="inline-flex items-center justify-center">
+                              <span>Section Batch</span>
+                              {renderSortIndicator('batchId')}
+                              <ColumnFilter columnKey="sectionBatch" currentFilter={paperColFilters.sectionBatch} setFilter={setPaperColFilter} placeholder="Batch No, Configured, Not..." title="Filter by Section Batch" />
+                            </div>
                           </th>
                           <th className="py-3 px-4 text-center cursor-pointer hover:text-teal-700" onClick={() => handleSort('qpStatus')}>
-                            Question Paper {renderSortIndicator('qpStatus')}
+                            <div className="inline-flex items-center justify-center">
+                              <span>Question Paper</span>
+                              {renderSortIndicator('qpStatus')}
+                              <ColumnFilter
+                                columnKey="qpStatus"
+                                currentFilter={qpFilter === 'all' ? '' : qpFilter}
+                                setFilter={(_, val) => { setQpFilter(val || 'all'); setPage(1); }}
+                                options={[
+                                  { value: 'uploaded', label: 'Uploaded (View PDF)' },
+                                  { value: 'missing', label: 'No QP (Missing)' }
+                                ]}
+                                title="Filter by Question Paper"
+                              />
+                            </div>
                           </th>
                           <th className="py-3 px-4 text-center cursor-pointer hover:text-teal-700" onClick={() => handleSort('totalScripts')}>
-                            Total Scripts {renderSortIndicator('totalScripts')}
+                            <div className="inline-flex items-center justify-center">
+                              <span>Total Scripts</span>
+                              {renderSortIndicator('totalScripts')}
+                              <ColumnFilter columnKey="totalScripts" currentFilter={paperColFilters.totalScripts} setFilter={setPaperColFilter} placeholder="e.g. 50, >0, 10-50..." title="Filter by Total Scripts" />
+                            </div>
                           </th>
                           <th className="py-3 px-4 text-center cursor-pointer hover:text-teal-700" onClick={() => handleSort('completedScripts')}>
-                            Evaluated {renderSortIndicator('completedScripts')}
+                            <div className="inline-flex items-center justify-center">
+                              <span>Evaluated</span>
+                              {renderSortIndicator('completedScripts')}
+                              <ColumnFilter columnKey="completedScripts" currentFilter={paperColFilters.completedScripts} setFilter={setPaperColFilter} placeholder="e.g. 10, >0, 100%..." title="Filter by Evaluated Scripts" align="right" />
+                            </div>
                           </th>
                           <th className="py-3 px-4 text-center cursor-pointer hover:text-teal-700" onClick={() => handleSort('allocatedScripts')}>
-                            Allocated {renderSortIndicator('allocatedScripts')}
+                            <div className="inline-flex items-center justify-center">
+                              <span>Allocated</span>
+                              {renderSortIndicator('allocatedScripts')}
+                              <ColumnFilter columnKey="allocatedScripts" currentFilter={paperColFilters.allocatedScripts} setFilter={setPaperColFilter} placeholder="e.g. 5, >0..." title="Filter by Allocated Scripts" align="right" />
+                            </div>
                           </th>
                           <th className="py-3 px-4 text-center cursor-pointer hover:text-teal-700" onClick={() => handleSort('pendingScripts')}>
-                            Pending {renderSortIndicator('pendingScripts')}
+                            <div className="inline-flex items-center justify-center">
+                              <span>Pending</span>
+                              {renderSortIndicator('pendingScripts')}
+                              <ColumnFilter columnKey="pendingScripts" currentFilter={paperColFilters.pendingScripts} setFilter={setPaperColFilter} placeholder="e.g. 0, >0..." title="Filter by Pending Scripts" align="right" />
+                            </div>
                           </th>
                           <th className="py-3 px-4 text-center cursor-pointer hover:text-teal-700" onClick={() => handleSort('examiner')}>
-                            Allotted Examiners {renderSortIndicator('examiner')}
+                            <div className="inline-flex items-center justify-center">
+                              <span>Allotted Examiners</span>
+                              {renderSortIndicator('examiner')}
+                              <ColumnFilter columnKey="examinerQuery" currentFilter={paperColFilters.examinerQuery} setFilter={setPaperColFilter} placeholder="Name, email, Not Allotted..." title="Filter by Allotted Examiners" align="right" />
+                            </div>
                           </th>
-                          <th className="py-3 px-4 text-right">Actions</th>
+                          <th className="py-3 px-4 text-center sticky right-0 z-20 bg-gray-50 border-l border-gray-200/90 shadow-[-2px_0_6px_-2px_rgba(0,0,0,0.06)]">Actions</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-gray-100 bg-white">
-                        {papers.map((paper, idx) => {
+                        {displayedPapers.length === 0 ? (
+                          <tr>
+                            <td colSpan={14} className="p-12 text-center">
+                              <p className="text-sm font-black text-gray-700">No papers found</p>
+                              <p className="text-xs text-gray-400 mt-1">Try adjusting your search or column filter options</p>
+                              {(hasAnyPaperColFilter || qpFilter !== 'all' || sectionFilter !== 'all' || examinerFilter !== 'all' || search.trim() !== '') && (
+                                <button
+                                  type="button"
+                                  onClick={clearAllPaperFilters}
+                                  className="mt-3 inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-bold bg-teal-50 hover:bg-teal-100 text-teal-700 border border-teal-200 transition cursor-pointer"
+                                >
+                                  <X size={12} /> Clear All Filters
+                                </button>
+                              )}
+                            </td>
+                          </tr>
+                        ) : (
+                          displayedPapers.map((paper, idx) => {
                           const rowNum = (page - 1) * pageSize + idx + 1;
                           const isConfigured = paper.isSectionConfigured || paper.isSectionsConfigured || !!paper.batchId;
                           const hasQp = !!paper.questionPaperPdfUrl;
@@ -632,14 +1163,14 @@ export default function Reports() {
                           const examiners = paper.assignedExaminers || [];
 
                           return (
-                            <tr key={paper.paperId} className="hover:bg-teal-50/20 transition-colors">
+                            <tr key={paper.paperId} className="group hover:bg-teal-50/40 transition-colors">
                               {/* Row Index */}
-                              <td className="py-3 px-4 text-center font-bold text-gray-400">
+                              <td className="py-3 px-3 w-12 min-w-[48px] max-w-[48px] text-center font-bold text-gray-400 sticky left-0 z-10 bg-white group-hover:bg-[#f2fbf9] transition-colors">
                                 {rowNum}
                               </td>
 
                               {/* Paper Code */}
-                              <td className="py-3 px-4 font-black text-gray-900">
+                              <td className="py-3 px-4 font-black text-gray-900 sticky left-12 z-10 bg-white group-hover:bg-[#f2fbf9] border-r border-gray-200/90 shadow-[2px_0_6px_-2px_rgba(0,0,0,0.06)] transition-colors">
                                 <span className="inline-block px-2 py-0.5 bg-gray-100 rounded text-gray-800 font-mono text-[11px] border border-gray-200">
                                   {paper.paperCode || '-'}
                                 </span>
@@ -679,7 +1210,7 @@ export default function Reports() {
                                 {isConfigured ? (
                                   <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[9.5px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
                                     <Check size={10} className="stroke-[3]" />
-                                    {paper.batchId ? `Batch #${paper.batchId}` : 'Configured'}
+                                    {paper.batchId ? `Batch ${paper.batchId}` : 'Configured'}
                                   </span>
                                 ) : (
                                   <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[9.5px] font-bold bg-rose-50 text-rose-700 border border-rose-200">
@@ -776,8 +1307,8 @@ export default function Reports() {
                               </td>
 
                               {/* Standardized Actions Column */}
-                              <td className="py-2.5 text-right whitespace-nowrap md:px-6 px-4">
-                                <div className="flex items-center justify-end gap-2">
+                              <td className="py-2.5 px-4 text-center whitespace-nowrap sticky right-0 z-10 bg-white group-hover:bg-[#f2fbf9] border-l border-gray-200/90 shadow-[-2px_0_6px_-2px_rgba(0,0,0,0.06)] transition-colors">
+                                <div className="flex items-center justify-center gap-2">
                                   <button
                                     type="button"
                                     onClick={() => setDetailPaper(paper)}
@@ -790,7 +1321,8 @@ export default function Reports() {
                               </td>
                             </tr>
                           );
-                        })}
+                        })
+                        )}
                       </tbody>
                     </table>
                   )}
@@ -799,8 +1331,8 @@ export default function Reports() {
                 {/* ── BOTTOM PAGINATION ── */}
                 <TablePagination
                   page={page}
-                  totalPages={totalPages}
-                  totalCount={totalCount}
+                  totalPages={effectiveTotalPages}
+                  totalCount={effectiveTotalCount}
                   pageSize={pageSize}
                   setPage={setPage}
                   setPageSize={setPageSize}
@@ -814,24 +1346,49 @@ export default function Reports() {
 
       {/* ── DEPARTMENT PERFORMANCE REPORT ───────────────────────────────── */}
       {reportType === 'department' && (
-        <div className="bg-white rounded-2xl border border-gray-100 shadow-xs overflow-hidden">
-          <div className="p-4 border-b border-gray-100 flex items-center justify-between">
+        <div className="bg-white rounded-2xl border border-gray-100 shadow-sm overflow-hidden w-full max-w-full min-w-0">
+          <div className="p-4 border-b border-gray-100 flex items-center justify-between gap-3 flex-wrap">
             <div>
               <h2 className="text-sm font-black text-gray-900 uppercase tracking-wide">
                 Department-Wise Evaluation Progress
               </h2>
               <p className="text-xs text-gray-400">Total scripts, evaluation status, and average marks across departments</p>
             </div>
-            <button
-              onClick={fetchDeptStats}
-              className="p-2 bg-gray-50 hover:bg-gray-100 text-gray-600 rounded-xl border border-gray-200 transition cursor-pointer"
-              title="Refresh Department Stats"
-            >
-              <RotateCcw size={13} className={loadingDept ? 'animate-spin' : ''} />
-            </button>
+            <div className="flex items-center gap-2">
+              {hasAnyDeptColFilter && (
+                <button
+                  type="button"
+                  onClick={() => { setDeptColFilters(INITIAL_DEPT_COL_FILTERS); setDeptPage(1); }}
+                  className="flex items-center gap-1 px-2.5 py-2 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-xl text-xs font-bold transition cursor-pointer"
+                  title="Clear all department column filters"
+                >
+                  <X size={12} />
+                  <span>Clear Filters</span>
+                </button>
+              )}
+              <button
+                onClick={fetchDeptStats}
+                className="p-2 bg-gray-50 hover:bg-gray-100 text-gray-600 rounded-xl border border-gray-200 transition cursor-pointer"
+                title="Refresh Department Stats"
+              >
+                <RotateCcw size={13} className={loadingDept ? 'animate-spin' : ''} />
+              </button>
+            </div>
           </div>
 
-          <div className="overflow-x-auto whitespace-nowrap min-h-[250px]">
+          {!loadingDept && deptStats.length > 0 && (
+            <TablePagination
+              page={deptPage}
+              totalPages={deptTotalPages}
+              totalCount={deptTotalCount}
+              pageSize={deptPageSize}
+              setPage={setDeptPage}
+              setPageSize={(size) => { setDeptPageSize(size); setDeptPage(1); }}
+              position="top"
+            />
+          )}
+
+          <div className="w-full max-w-full overflow-x-auto whitespace-nowrap custom-scrollbar">
             {loadingDept ? (
               <div className="p-16 text-center">
                 <div className="w-8 h-8 border-3 border-teal-600 border-t-transparent rounded-full animate-spin mx-auto mb-3"></div>
@@ -842,92 +1399,405 @@ export default function Reports() {
             ) : (
               <table className="w-full text-left border-collapse text-xs">
                 <thead>
-                  <tr className="bg-gray-50 border-b border-gray-200 text-[10px] font-black text-gray-500 uppercase tracking-wider">
-                    <th className="py-3 px-4">Department</th>
-                    <th className="py-3 px-4 text-center">Total Scripts</th>
-                    <th className="py-3 px-4 text-center">Evaluated</th>
-                    <th className="py-3 px-4 text-center">Pending</th>
-                    <th className="py-3 px-4 text-center">Avg Score</th>
-                    <th className="py-3 px-4 text-center">Progress</th>
+                  <tr className="bg-gray-50 border-b border-gray-200 text-[10px] font-black text-gray-500 uppercase tracking-wider select-none">
+                    <th className="py-3 px-4 cursor-pointer hover:text-teal-700" onClick={() => handleDeptSort('department')}>
+                      <div className="inline-flex items-center">
+                        <span>Department</span>
+                        {renderDeptSortIndicator('department')}
+                        <ColumnFilter columnKey="department" currentFilter={deptColFilters.department} setFilter={setDeptColFilter} placeholder="Filter department..." title="Filter by Department" />
+                      </div>
+                    </th>
+                    <th className="py-3 px-4 text-center cursor-pointer hover:text-teal-700" onClick={() => handleDeptSort('total')}>
+                      <div className="inline-flex items-center justify-center">
+                        <span>Total Scripts</span>
+                        {renderDeptSortIndicator('total')}
+                        <ColumnFilter columnKey="total" currentFilter={deptColFilters.total} setFilter={setDeptColFilter} placeholder="e.g. 50, >0, 10-50..." title="Filter by Total Scripts" />
+                      </div>
+                    </th>
+                    <th className="py-3 px-4 text-center cursor-pointer hover:text-teal-700" onClick={() => handleDeptSort('evaluated')}>
+                      <div className="inline-flex items-center justify-center">
+                        <span>Evaluated</span>
+                        {renderDeptSortIndicator('evaluated')}
+                        <ColumnFilter columnKey="evaluated" currentFilter={deptColFilters.evaluated} setFilter={setDeptColFilter} placeholder="e.g. 10, >0..." title="Filter by Evaluated" />
+                      </div>
+                    </th>
+                    <th className="py-3 px-4 text-center cursor-pointer hover:text-teal-700" onClick={() => handleDeptSort('pending')}>
+                      <div className="inline-flex items-center justify-center">
+                        <span>Pending</span>
+                        {renderDeptSortIndicator('pending')}
+                        <ColumnFilter columnKey="pending" currentFilter={deptColFilters.pending} setFilter={setDeptColFilter} placeholder="e.g. 0, >0..." title="Filter by Pending" align="right" />
+                      </div>
+                    </th>
+                    <th className="py-3 px-4 text-center cursor-pointer hover:text-teal-700" onClick={() => handleDeptSort('avgScore')}>
+                      <div className="inline-flex items-center justify-center">
+                        <span>Avg Score</span>
+                        {renderDeptSortIndicator('avgScore')}
+                        <ColumnFilter columnKey="avgScore" currentFilter={deptColFilters.avgScore} setFilter={setDeptColFilter} placeholder="e.g. >50, 75%..." title="Filter by Avg Score" align="right" />
+                      </div>
+                    </th>
+                    <th className="py-3 px-4 text-center cursor-pointer hover:text-teal-700" onClick={() => handleDeptSort('progress')}>
+                      <div className="inline-flex items-center justify-center">
+                        <span>Progress</span>
+                        {renderDeptSortIndicator('progress')}
+                        <ColumnFilter columnKey="progress" currentFilter={deptColFilters.progress} setFilter={setDeptColFilter} placeholder="e.g. >50, 100%..." title="Filter by Progress" align="right" />
+                      </div>
+                    </th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-gray-100 bg-white">
-                  {deptStats.map((dept, index) => (
-                    <tr key={index} className="hover:bg-teal-50/20 transition-colors">
-                      <td className="py-3 px-4 font-bold text-gray-900">{dept.department}</td>
-                      <td className="py-3 px-4 text-center font-bold text-gray-700">{dept.total}</td>
-                      <td className="py-3 px-4 text-center font-bold text-emerald-700">{dept.evaluated}</td>
-                      <td className="py-3 px-4 text-center font-bold text-amber-700">{dept.pending}</td>
-                      <td className="py-3 px-4 text-center font-bold text-gray-800">{dept.avgScore}%</td>
-                      <td className="py-3 px-4 text-center">
-                        <div className="inline-flex items-center gap-2">
-                          <div className="w-24 bg-gray-100 rounded-full h-2 overflow-hidden">
-                            <div className="bg-teal-600 h-full rounded-full" style={{ width: `${dept.progress}%` }} />
-                          </div>
-                          <span className="text-[10px] font-bold text-gray-600">{dept.progress}%</span>
-                        </div>
+                  {displayedDeptStats.length === 0 ? (
+                    <tr>
+                      <td colSpan={6} className="p-12 text-center">
+                        <p className="text-sm font-black text-gray-700">No matching departments found</p>
+                        <button
+                          type="button"
+                          onClick={() => { setDeptColFilters(INITIAL_DEPT_COL_FILTERS); setDeptPage(1); }}
+                          className="mt-3 inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-bold bg-teal-50 hover:bg-teal-100 text-teal-700 border border-teal-200 transition cursor-pointer"
+                        >
+                          <X size={12} /> Clear Filters
+                        </button>
                       </td>
                     </tr>
-                  ))}
+                  ) : (
+                    displayedDeptStats.map((dept, index) => (
+                      <tr key={index} className="hover:bg-teal-50/20 transition-colors">
+                        <td className="py-3 px-4 font-bold text-gray-900">{dept.department}</td>
+                        <td className="py-3 px-4 text-center font-bold text-gray-700">{dept.total}</td>
+                        <td className="py-3 px-4 text-center font-bold text-emerald-700">{dept.evaluated}</td>
+                        <td className="py-3 px-4 text-center font-bold text-amber-700">{dept.pending}</td>
+                        <td className="py-3 px-4 text-center font-bold text-gray-800">{dept.avgScore}%</td>
+                        <td className="py-3 px-4 text-center">
+                          <div className="inline-flex items-center gap-2">
+                            <div className="w-24 bg-gray-100 rounded-full h-2 overflow-hidden">
+                              <div className="bg-teal-600 h-full rounded-full" style={{ width: `${dept.progress}%` }} />
+                            </div>
+                            <span className="text-[10px] font-bold text-gray-600">{dept.progress}%</span>
+                          </div>
+                        </td>
+                      </tr>
+                    ))
+                  )}
                 </tbody>
               </table>
             )}
           </div>
+
+          {!loadingDept && deptStats.length > 0 && (
+            <TablePagination
+              page={deptPage}
+              totalPages={deptTotalPages}
+              totalCount={deptTotalCount}
+              pageSize={deptPageSize}
+              setPage={setDeptPage}
+              setPageSize={(size) => { setDeptPageSize(size); setDeptPage(1); }}
+              position="bottom"
+            />
+          )}
         </div>
       )}
 
       {/* ── EXAMINER PERFORMANCE REPORT ─────────────────────────────────── */}
       {reportType === 'examiner' && (
-        <div className="bg-white rounded-2xl border border-gray-100 shadow-xs overflow-hidden">
-          <div className="p-4 border-b border-gray-100 flex items-center justify-between">
+        <div className="bg-white rounded-2xl border border-gray-100 shadow-sm overflow-hidden w-full max-w-full min-w-0">
+          <div className="p-4 border-b border-gray-100 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
             <div>
               <h2 className="text-sm font-black text-gray-900 uppercase tracking-wide">
                 Examiner Evaluation Performance
               </h2>
-              <p className="text-xs text-gray-400">Total scripts evaluated, average score given, and accuracy</p>
+              <p className="text-xs text-gray-400">
+                Paper-code wise evaluated vs. pending status across projects and subjects
+              </p>
             </div>
-            <button
-              onClick={fetchExaminerStats}
-              className="p-2 bg-gray-50 hover:bg-gray-100 text-gray-600 rounded-xl border border-gray-200 transition cursor-pointer"
-              title="Refresh Examiner Stats"
-            >
-              <RotateCcw size={13} className={loadingExaminer ? 'animate-spin' : ''} />
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              {/* Project Filter */}
+              <div className="relative">
+                <select
+                  value={examinerProjectFilter}
+                  onChange={(e) => {
+                    setExaminerProjectFilter(e.target.value);
+                    setExaminerPage(1);
+                  }}
+                  className="appearance-none bg-gray-50 hover:bg-gray-100 text-gray-800 text-xs font-bold pl-3 pr-8 py-2 rounded-xl border border-gray-200 focus:outline-none focus:ring-2 focus:ring-teal-500/20 focus:border-teal-500 transition cursor-pointer max-w-[230px] truncate"
+                  title="Filter by Project"
+                >
+                  <option value="">All Projects</option>
+                  {examinerProjects.map((p) => (
+                    <option key={p.projectId} value={p.projectId}>
+                      {p.projectName}{p.session?.sessionName ? ` (${p.session.sessionName})` : ''}
+                    </option>
+                  ))}
+                </select>
+                <ChevronDown size={13} className="text-gray-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              </div>
+
+              {/* Subject Filter */}
+              <div className="relative">
+                <select
+                  value={examinerSubjectFilter}
+                  onChange={(e) => {
+                    setExaminerSubjectFilter(e.target.value);
+                    setExaminerPage(1);
+                  }}
+                  className="appearance-none bg-gray-50 hover:bg-gray-100 text-gray-800 text-xs font-bold pl-3 pr-8 py-2 rounded-xl border border-gray-200 focus:outline-none focus:ring-2 focus:ring-teal-500/20 focus:border-teal-500 transition cursor-pointer max-w-[220px] truncate"
+                  title="Filter by Subject"
+                >
+                  <option value="">All Subjects</option>
+                  {examinerSubjects.map((s) => (
+                    <option key={s.subjectId} value={s.subjectId}>
+                      {s.subName}{s.subCode ? ` (${s.subCode})` : ''}
+                    </option>
+                  ))}
+                </select>
+                <ChevronDown size={13} className="text-gray-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              </div>
+
+              {(hasAnyExaminerColFilter || examinerProjectFilter || examinerSubjectFilter) && (
+                <button
+                  type="button"
+                  onClick={clearAllExaminerFilters}
+                  className="flex items-center gap-1 px-2.5 py-2 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-xl text-xs font-bold transition cursor-pointer"
+                  title="Clear all examiner filters"
+                >
+                  <X size={12} />
+                  <span>Clear Filters</span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={handleExportExaminerCSV}
+                disabled={filteredExaminerStats.length === 0}
+                className="flex items-center gap-1.5 px-3.5 py-2 bg-teal-700 hover:bg-teal-800 disabled:opacity-50 text-white rounded-xl text-xs font-bold transition shadow-2xs cursor-pointer"
+                title="Export examiner paper-code report to CSV"
+              >
+                <Download size={13} />
+                <span className="hidden sm:inline">Export CSV</span>
+              </button>
+
+              <button
+                onClick={fetchExaminerStats}
+                className="p-2 bg-gray-50 hover:bg-gray-100 text-gray-600 rounded-xl border border-gray-200 transition cursor-pointer"
+                title="Refresh Examiner Stats"
+              >
+                <RotateCcw size={13} className={loadingExaminer ? 'animate-spin' : ''} />
+              </button>
+            </div>
           </div>
 
-          <div className="overflow-x-auto whitespace-nowrap min-h-[250px]">
+          {!loadingExaminer && examinerStats.length > 0 && (
+            <TablePagination
+              page={examinerPage}
+              totalPages={examinerTotalPages}
+              totalCount={examinerTotalCount}
+              pageSize={examinerPageSize}
+              setPage={setExaminerPage}
+              setPageSize={(size) => { setExaminerPageSize(size); setExaminerPage(1); }}
+              position="top"
+            />
+          )}
+
+          <div className="w-full max-w-full overflow-x-auto whitespace-nowrap custom-scrollbar">
             {loadingExaminer ? (
               <div className="p-16 text-center">
                 <div className="w-8 h-8 border-3 border-teal-600 border-t-transparent rounded-full animate-spin mx-auto mb-3"></div>
                 <p className="text-xs font-bold text-gray-500">Loading examiner performance data...</p>
               </div>
             ) : examinerStats.length === 0 ? (
-              <div className="p-16 text-center text-gray-400 text-xs">No examiner performance data available</div>
+              <div className="p-16 text-center space-y-2">
+                <p className="text-sm font-black text-gray-700">No examiner performance data found</p>
+                <p className="text-xs text-gray-400">
+                  {(examinerProjectFilter || examinerSubjectFilter)
+                    ? 'Try selecting a different project or subject filter'
+                    : 'No examiner assignments or markings recorded yet'}
+                </p>
+                {(examinerProjectFilter || examinerSubjectFilter) && (
+                  <button
+                    type="button"
+                    onClick={clearAllExaminerFilters}
+                    className="mt-2 inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-bold bg-teal-50 hover:bg-teal-100 text-teal-700 border border-teal-200 transition cursor-pointer"
+                  >
+                    <X size={12} /> Clear Filters
+                  </button>
+                )}
+              </div>
             ) : (
               <table className="w-full text-left border-collapse text-xs">
                 <thead>
-                  <tr className="bg-gray-50 border-b border-gray-200 text-[10px] font-black text-gray-500 uppercase tracking-wider">
-                    <th className="py-3 px-4">Examiner Name</th>
-                    <th className="py-3 px-4">Email</th>
-                    <th className="py-3 px-4 text-center">Scripts Evaluated</th>
-                    <th className="py-3 px-4 text-center">Avg Marks</th>
-                    <th className="py-3 px-4 text-center">Accuracy</th>
+                  <tr className="bg-gray-50 border-b border-gray-200 text-[10px] font-black text-gray-500 uppercase tracking-wider select-none">
+                    <th className="py-3 px-4 cursor-pointer hover:text-teal-700 sticky left-0 z-20 bg-gray-50 border-r border-gray-200/90 shadow-[2px_0_6px_-2px_rgba(0,0,0,0.06)]" onClick={() => handleExaminerSort('examiner')}>
+                      <div className="inline-flex items-center">
+                        <span>Examiner Name</span>
+                        {renderExaminerSortIndicator('examiner')}
+                        <ColumnFilter columnKey="examiner" currentFilter={examinerColFilters.examiner} setFilter={setExaminerColFilter} placeholder="Filter examiner name..." title="Filter by Examiner Name" />
+                      </div>
+                    </th>
+                    <th className="py-3 px-4 cursor-pointer hover:text-teal-700" onClick={() => handleExaminerSort('email')}>
+                      <div className="inline-flex items-center">
+                        <span>Email</span>
+                        {renderExaminerSortIndicator('email')}
+                        <ColumnFilter columnKey="email" currentFilter={examinerColFilters.email} setFilter={setExaminerColFilter} placeholder="Filter email..." title="Filter by Email" />
+                      </div>
+                    </th>
+                    <th className="py-3 px-4 cursor-pointer hover:text-teal-700" onClick={() => handleExaminerSort('paperCode')}>
+                      <div className="inline-flex items-center">
+                        <span>Paper Code</span>
+                        {renderExaminerSortIndicator('paperCode')}
+                        <ColumnFilter columnKey="paperCode" currentFilter={examinerColFilters.paperCode} setFilter={setExaminerColFilter} placeholder="Filter paper code..." title="Filter by Paper Code" />
+                      </div>
+                    </th>
+                    <th className="py-3 px-4 cursor-pointer hover:text-teal-700" onClick={() => handleExaminerSort('paperName')}>
+                      <div className="inline-flex items-center">
+                        <span>Paper Name</span>
+                        {renderExaminerSortIndicator('paperName')}
+                        <ColumnFilter columnKey="paperName" currentFilter={examinerColFilters.paperName} setFilter={setExaminerColFilter} placeholder="Filter paper name..." title="Filter by Paper Name" />
+                      </div>
+                    </th>
+                    <th className="py-3 px-4 text-center cursor-pointer hover:text-teal-700" onClick={() => handleExaminerSort('allocated')}>
+                      <div className="inline-flex items-center justify-center">
+                        <span>Allocated</span>
+                        {renderExaminerSortIndicator('allocated')}
+                        <ColumnFilter columnKey="allocated" currentFilter={examinerColFilters.allocated} setFilter={setExaminerColFilter} placeholder="e.g. 10, >0..." title="Filter by Allocated Scripts" />
+                      </div>
+                    </th>
+                    <th className="py-3 px-4 text-center cursor-pointer hover:text-teal-700" onClick={() => handleExaminerSort('evaluated')}>
+                      <div className="inline-flex items-center justify-center">
+                        <span>Evaluated</span>
+                        {renderExaminerSortIndicator('evaluated')}
+                        <ColumnFilter columnKey="evaluated" currentFilter={examinerColFilters.evaluated} setFilter={setExaminerColFilter} placeholder="e.g. 5, >0..." title="Filter by Evaluated Scripts" />
+                      </div>
+                    </th>
+                    <th className="py-3 px-4 text-center cursor-pointer hover:text-teal-700" onClick={() => handleExaminerSort('notEvaluated')}>
+                      <div className="inline-flex items-center justify-center">
+                        <span>Not Evaluated</span>
+                        {renderExaminerSortIndicator('notEvaluated')}
+                        <ColumnFilter columnKey="notEvaluated" currentFilter={examinerColFilters.notEvaluated} setFilter={setExaminerColFilter} placeholder="e.g. 0, >0..." title="Filter by Not Evaluated Scripts" align="right" />
+                      </div>
+                    </th>
+                    <th className="py-3 px-4 text-center cursor-pointer hover:text-teal-700" onClick={() => handleExaminerSort('status')}>
+                      <div className="inline-flex items-center justify-center">
+                        <span>Status</span>
+                        {renderExaminerSortIndicator('status')}
+                        <ColumnFilter
+                          columnKey="status"
+                          currentFilter={examinerColFilters.status}
+                          setFilter={setExaminerColFilter}
+                          options={['Completed', 'In Progress', 'Pending', 'No Scripts', 'Unassigned']}
+                          title="Filter by Status"
+                          align="right"
+                        />
+                      </div>
+                    </th>
+                    <th className="py-3 px-4 text-center cursor-pointer hover:text-teal-700" onClick={() => handleExaminerSort('avgMarks')}>
+                      <div className="inline-flex items-center justify-center">
+                        <span>Avg Marks</span>
+                        {renderExaminerSortIndicator('avgMarks')}
+                        <ColumnFilter columnKey="avgMarks" currentFilter={examinerColFilters.avgMarks} setFilter={setExaminerColFilter} placeholder="e.g. >50, 0-100..." title="Filter by Avg Marks" align="right" />
+                      </div>
+                    </th>
+                    <th className="py-3 px-4 text-center cursor-pointer hover:text-teal-700" onClick={() => handleExaminerSort('accuracy')}>
+                      <div className="inline-flex items-center justify-center">
+                        <span>Accuracy</span>
+                        {renderExaminerSortIndicator('accuracy')}
+                        <ColumnFilter columnKey="accuracy" currentFilter={examinerColFilters.accuracy} setFilter={setExaminerColFilter} placeholder="e.g. >90, 95%, N/A..." title="Filter by Accuracy" align="right" />
+                      </div>
+                    </th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-gray-100 bg-white">
-                  {examinerStats.map((ex, index) => (
-                    <tr key={index} className="hover:bg-teal-50/20 transition-colors">
-                      <td className="py-3 px-4 font-bold text-gray-900">{ex.examiner}</td>
-                      <td className="py-3 px-4 text-gray-500 font-mono text-[11px]">{ex.email || '-'}</td>
-                      <td className="py-3 px-4 text-center font-bold text-teal-700">{ex.scriptsEvaluated}</td>
-                      <td className="py-3 px-4 text-center font-bold text-gray-800">{ex.avgMarks}</td>
-                      <td className="py-3 px-4 text-center font-bold text-emerald-700">{ex.accuracy}</td>
+                  {displayedExaminerStats.length === 0 ? (
+                    <tr>
+                      <td colSpan={10} className="p-12 text-center">
+                        <p className="text-sm font-black text-gray-700">No matching examiners found</p>
+                        <button
+                          type="button"
+                          onClick={clearAllExaminerFilters}
+                          className="mt-3 inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-bold bg-teal-50 hover:bg-teal-100 text-teal-700 border border-teal-200 transition cursor-pointer"
+                        >
+                          <X size={12} /> Clear Filters
+                        </button>
+                      </td>
                     </tr>
-                  ))}
+                  ) : (
+                    displayedExaminerStats.map((ex, index) => {
+                      const evaluatedVal = ex.evaluated ?? ex.scriptsEvaluated ?? 0;
+                      const allocatedVal = ex.allocated ?? evaluatedVal;
+                      const notEvaluatedVal = ex.notEvaluated ?? Math.max(0, allocatedVal - evaluatedVal);
+                      const evalPct = allocatedVal > 0 ? Math.round((evaluatedVal / allocatedVal) * 100) : 0;
+                      const statusVal = ex.status || (allocatedVal === 0 ? 'Unassigned' : notEvaluatedVal === 0 ? 'Completed' : evaluatedVal > 0 ? 'In Progress' : 'Pending');
+
+                      const statusStyles =
+                        statusVal === 'Completed'
+                          ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                          : statusVal === 'In Progress'
+                            ? 'bg-teal-50 text-teal-700 border-teal-200'
+                            : statusVal === 'Pending'
+                              ? 'bg-amber-50 text-amber-700 border-amber-200'
+                              : 'bg-gray-50 text-gray-500 border-gray-200';
+
+                      return (
+                        <tr key={index} className="group hover:bg-teal-50/40 transition-colors">
+                          <td className="py-3 px-4 font-bold text-gray-900 sticky left-0 z-10 bg-white group-hover:bg-[#f2fbf9] border-r border-gray-200/90 shadow-[2px_0_6px_-2px_rgba(0,0,0,0.06)] transition-colors">
+                            {ex.examiner}
+                          </td>
+                          <td className="py-3 px-4 text-gray-500 font-mono text-[11px]">{ex.email || '-'}</td>
+                          <td className="py-3 px-4 font-black text-gray-900">
+                            {ex.paperCode && ex.paperCode !== '-' ? (
+                              <span className="inline-block px-2 py-0.5 bg-gray-100 rounded text-gray-800 font-mono text-[11px] border border-gray-200">
+                                {ex.paperCode}
+                              </span>
+                            ) : (
+                              <span className="text-gray-300">-</span>
+                            )}
+                          </td>
+                          <td className="py-3 px-4 text-gray-700 font-semibold max-w-[200px] truncate" title={ex.paperName}>
+                            {ex.paperName || '-'}
+                          </td>
+                          <td className="py-3 px-4 text-center font-bold text-gray-800">{allocatedVal}</td>
+                          <td className="py-3 px-4 text-center font-bold text-emerald-700">{evaluatedVal}</td>
+                          <td className="py-3 px-4 text-center">
+                            <span className={`font-bold ${notEvaluatedVal > 0 ? 'text-amber-700' : 'text-gray-400'}`}>
+                              {notEvaluatedVal}
+                            </span>
+                          </td>
+                          <td className="py-3 px-4 text-center">
+                            <div className="inline-flex flex-col items-center gap-1">
+                              <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold border ${statusStyles}`}>
+                                {statusVal} {allocatedVal > 0 ? `(${evaluatedVal}/${allocatedVal})` : ''}
+                              </span>
+                              {allocatedVal > 0 && (
+                                <div className="w-20 bg-gray-100 rounded-full h-1.5 overflow-hidden">
+                                  <div
+                                    className={`h-full rounded-full transition-all ${
+                                      evalPct === 100 ? 'bg-emerald-500' : evalPct > 0 ? 'bg-teal-600' : 'bg-transparent'
+                                    }`}
+                                    style={{ width: `${evalPct}%` }}
+                                  />
+                                </div>
+                              )}
+                            </div>
+                          </td>
+                          <td className="py-3 px-4 text-center font-bold text-gray-800">{ex.avgMarks ?? 0}</td>
+                          <td className="py-3 px-4 text-center font-bold text-emerald-700">{ex.accuracy || 'N/A'}</td>
+                        </tr>
+                      );
+                    })
+                  )}
                 </tbody>
               </table>
             )}
           </div>
+
+          {!loadingExaminer && examinerStats.length > 0 && (
+            <TablePagination
+              page={examinerPage}
+              totalPages={examinerTotalPages}
+              totalCount={examinerTotalCount}
+              pageSize={examinerPageSize}
+              setPage={setExaminerPage}
+              setPageSize={(size) => { setExaminerPageSize(size); setExaminerPage(1); }}
+              position="bottom"
+            />
+          )}
         </div>
       )}
 
@@ -991,7 +1861,7 @@ export default function Reports() {
               <div className="flex justify-between py-1 border-b border-gray-200/60">
                 <span className="font-bold text-gray-500">Section Batch Configured:</span>
                 <span className={`font-bold ${detailPaper.isSectionConfigured || detailPaper.batchId ? 'text-emerald-700' : 'text-rose-600'}`}>
-                  {detailPaper.isSectionConfigured || detailPaper.batchId ? `Configured (Batch #${detailPaper.batchId || 1})` : 'Not Configured'}
+                  {detailPaper.isSectionConfigured || detailPaper.batchId ? `Configured (Batch ${detailPaper.batchId || 1})` : 'Not Configured'}
                 </span>
               </div>
               <div className="flex justify-between py-1">
@@ -1091,6 +1961,7 @@ export default function Reports() {
           </div>
         </div>
       )}
+      </div>
     </div>
   );
 }

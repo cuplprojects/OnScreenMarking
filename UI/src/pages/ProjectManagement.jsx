@@ -5,6 +5,7 @@ import { useConfigHeader } from '../context/ConfigHeaderContext';
 import { UniversityConfigTabBar } from '../components/UniversityConfigHeader';
 import projectService from '../services/projectService';
 import sessionService from '../services/sessionService';
+import apiCall from '../services/api';
 import { useTable } from '../services/tableService';
 import TablePagination from '../components/TablePagination';
 import AddProjectModal from '../components/AddProjectModal';
@@ -20,7 +21,8 @@ import {
   ArrowUpDown,
   ArrowUp,
   ArrowDown,
-  FileText
+  FileText,
+  BarChart3
 } from 'lucide-react';
 import message from '../services/messageService';
 
@@ -149,7 +151,34 @@ export default function ProjectManagement() {
     setShowForm(false);
   };
 
+  const getIncompleteProjectScriptsCount = async (projectId) => {
+    try {
+      const firstRes = await apiCall(`/papers/dashboard-stats?projectId=${projectId}&page=1&pageSize=100`);
+      let allItems = firstRes?.items || [];
+      const totalPagesCount = firstRes?.totalPages || 1;
+      for (let p = 2; p <= totalPagesCount; p++) {
+        const nextRes = await apiCall(`/papers/dashboard-stats?projectId=${projectId}&page=${p}&pageSize=100`);
+        if (nextRes?.items?.length) {
+          allItems = allItems.concat(nextRes.items);
+        }
+      }
+      return allItems.reduce((sum, paper) => {
+        const total = paper.totalScripts || 0;
+        const completed = paper.completedScripts || 0;
+        return sum + Math.max(0, total - completed);
+      }, 0);
+    } catch {
+      return 0;
+    }
+  };
+
   const handleDelete = async (projectId) => {
+    const pendingCount = await getIncompleteProjectScriptsCount(projectId);
+    if (pendingCount > 0) {
+      message.error(`Cannot mark project inactive: still ${pendingCount} pending script(s) are there.`);
+      return;
+    }
+
     if (!window.confirm('Are you sure you want to delete this project? It will be marked as inactive.')) {
       return;
     }
@@ -160,12 +189,20 @@ export default function ProjectManagement() {
       refresh();
     } catch (err) {
       console.error(err);
-      message.error(err.message || 'Failed to deactivate project.');
+      if (err.message) message.error(err.message);
     }
   };
 
   const handleProjectSubmit = async (data) => {
     try {
+      if (editingId && formData.isActive !== false && data.isActive === false) {
+        const pendingCount = await getIncompleteProjectScriptsCount(editingId);
+        if (pendingCount > 0) {
+          message.error(`Cannot mark project inactive: still ${pendingCount} pending script(s) are there.`);
+          return;
+        }
+      }
+
       const payload = {
         ...data,
         universityId: data.universityId || formData.universityId || (activeUniversityId ? parseInt(activeUniversityId, 10) : 1)
@@ -179,7 +216,9 @@ export default function ProjectManagement() {
       refresh();
       handleCancel();
     } catch (err) {
-      message.error(err.message || 'Error saving project');
+      if (!err?.message) {
+        message.error('Error saving project');
+      }
     }
   };
 
@@ -324,16 +363,34 @@ export default function ProjectManagement() {
                             <Trash2 size={13} />
                           </button>
                         )}
-                        {(hasPermission('CREATE_PAPER') || hasPermission('IMPORT_PAPERS') || hasPermission('UPDATE_PAPER') || hasPermission('MANAGE_SECTIONS')) && (
-                          <Link
-                            to={userType === 'admin'
-                              ? `/admin/project-dashboard?projectId=${encryptId(project.projectId)}&tab=papers`
-                              : `/project-dashboard?projectId=${encryptId(project.projectId)}&tab=papers`}
-                            className="p-2 bg-teal-50 hover:bg-teal-100 text-teal-700 rounded-xl border border-teal-100 transition cursor-pointer"
-                            title="Configure Papers & Sections"
-                          >
-                            <FileText size={13} />
-                          </Link>
+                        {project.isActive ? (
+                          (hasPermission('CREATE_PAPER') || hasPermission('IMPORT_PAPERS') || hasPermission('UPDATE_PAPER') || hasPermission('MANAGE_SECTIONS')) && (
+                            <Link
+                              to={userType === 'admin'
+                                ? `/admin/project-dashboard?projectId=${encryptId(project.projectId)}&tab=papers`
+                                : `/project-dashboard?projectId=${encryptId(project.projectId)}&tab=papers`}
+                              className="p-2 bg-teal-50 hover:bg-teal-100 text-teal-700 rounded-xl border border-teal-100 transition cursor-pointer"
+                              title="Configure Papers & Sections"
+                            >
+                              <FileText size={13} />
+                            </Link>
+                          )
+                        ) : (
+                          (userType === 'admin' || userType === 'coordinator' || hasPermission('VIEW_REPORTS')) && (
+                            <Link
+                              to={(() => {
+                                const encProj = encryptId(project.projectId);
+                                const uniId = project.universityId || activeUniversityId;
+                                return userType === 'admin'
+                                  ? `/admin/reports?type=archive-projects&projectId=${encProj}${uniId ? `&universityId=${uniId}` : ''}`
+                                  : `/reports?type=archive-projects&projectId=${encProj}`;
+                              })()}
+                              className="p-2 bg-amber-50 hover:bg-amber-100 text-amber-700 rounded-xl border border-amber-200 transition cursor-pointer"
+                              title="View Archive Project Report"
+                            >
+                              <BarChart3 size={13} />
+                            </Link>
+                          )
                         )}
                       </div>
                     </td>

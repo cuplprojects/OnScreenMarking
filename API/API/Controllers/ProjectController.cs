@@ -114,14 +114,25 @@ namespace API.Controllers
             try
             {
                 var project = await _context.Projects
-                    .Include(p => p.Session)
-                    .Include(p => p.University)
-                    .Include(p => p.ProjectPapers)
-                        .ThenInclude(pp => pp.Paper)
+                    .AsNoTracking()
                     .FirstOrDefaultAsync(p => p.ProjectId == id);
 
                 if (project == null)
                     return NotFound(new { success = false, message = "Project not found" });
+
+                project.Session = await _context.Sessions
+                    .AsNoTracking()
+                    .FirstOrDefaultAsync(s => s.SessionId == project.SessionId);
+
+                project.University = await _context.Universities
+                    .AsNoTracking()
+                    .FirstOrDefaultAsync(u => u.UniversityId == project.UniversityId);
+
+                project.ProjectPapers = await _context.ProjectPapers
+                    .AsNoTracking()
+                    .Include(pp => pp.Paper)
+                    .Where(pp => pp.ProjectId == id)
+                    .ToListAsync();
 
                 return Ok(project);
             }
@@ -222,6 +233,19 @@ namespace API.Controllers
                     project.UniversityId = projectDto.UniversityId;
                 }
 
+                if (project.IsActive && !projectDto.IsActive)
+                {
+                    int pendingScriptsCount = await GetIncompleteScriptsCountAsync(id);
+                    if (pendingScriptsCount > 0)
+                    {
+                        return BadRequest(new
+                        {
+                            success = false,
+                            message = $"Cannot mark project inactive: still {pendingScriptsCount} pending script(s) are there. Complete all scripts before deactivating this project."
+                        });
+                    }
+                }
+
                 project.IsActive = projectDto.IsActive;
 
                 _context.Projects.Update(project);
@@ -269,6 +293,19 @@ namespace API.Controllers
                 var project = await _context.Projects.FindAsync(id);
                 if (project == null)
                     return NotFound(new { success = false, message = "Project not found" });
+
+                if (project.IsActive)
+                {
+                    int pendingScriptsCount = await GetIncompleteScriptsCountAsync(id);
+                    if (pendingScriptsCount > 0)
+                    {
+                        return BadRequest(new
+                        {
+                            success = false,
+                            message = $"Cannot mark project inactive: still {pendingScriptsCount} pending script(s) are there. Complete all scripts before deactivating this project."
+                        });
+                    }
+                }
 
                 project.IsActive = false;
                 _context.Projects.Update(project);
@@ -363,6 +400,15 @@ namespace API.Controllers
             {
                 return StatusCode(500, new { success = false, message = "An unexpected error occurred while importing projects." });
             }
+        }
+
+        private async Task<int> GetIncompleteScriptsCountAsync(int projectId)
+        {
+            return await _context.Scripts
+                .AsNoTracking()
+                .CountAsync(s =>
+                    (s.ProjectId == projectId || (s.ProjectPaper != null && s.ProjectPaper.ProjectId == projectId)) &&
+                    s.Status != ScriptStatus.completed);
         }
     }
 }

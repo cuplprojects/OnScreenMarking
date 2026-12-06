@@ -90,9 +90,13 @@ export default function ScriptAllocation({ isTab = false }) {
 
   useEffect(() => {
     if (projectId) {
-      apiCall(`/project/${projectId}`)
+      apiCall(`/project/${projectId}`, { hideErrorToast: true })
         .then(p => setProjectData(p))
-        .catch(e => console.error("Error fetching project in ScriptAllocation:", e));
+        .catch(() =>
+          apiCall(`/stats/project-counts/${projectId}`, { hideErrorToast: true })
+            .then(s => setProjectData({ projectId: s.projectId, projectName: s.projectName, isActive: s.isActive }))
+            .catch(e => console.error("Error fetching project in ScriptAllocation:", e))
+        );
     }
   }, [projectId]);
   // Per-paper data for multi-paper allocation (paperId -> { examiners, pendingCount })
@@ -131,7 +135,7 @@ export default function ScriptAllocation({ isTab = false }) {
       let targetUniId = forcedUniId || activeUniversityId;
       if (!targetUniId && projectId) {
         try {
-          const pData = await apiCall(`/project/${projectId}`);
+          const pData = await apiCall(`/project/${projectId}`, { hideErrorToast: true });
           if (pData?.universityId) targetUniId = pData.universityId;
         } catch (e) {
           // ignore

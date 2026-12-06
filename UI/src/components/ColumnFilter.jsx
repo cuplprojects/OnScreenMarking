@@ -1,10 +1,20 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { Filter, X, Check } from 'lucide-react';
 
-export default function ColumnFilter({ columnKey, currentFilter, setFilter, placeholder = "Search...", options = null, title = null }) {
+export default function ColumnFilter({ columnKey, currentFilter, setFilter, placeholder = "Search...", options = null, title = null, align = "left" }) {
   const [isOpen, setIsOpen] = useState(false);
   const [value, setValue] = useState(currentFilter || '');
+  const [popoverPos, setPopoverPos] = useState({ top: 0, left: 0 });
   const wrapperRef = useRef(null);
+
+  const updatePosition = () => {
+    if (!wrapperRef.current) return;
+    const rect = wrapperRef.current.getBoundingClientRect();
+    const width = 192; // w-48
+    const rawLeft = align === 'right' ? rect.right - width : rect.left;
+    const clampedLeft = Math.min(window.innerWidth - width - 8, Math.max(8, rawLeft));
+    setPopoverPos({ top: rect.bottom + 4, left: clampedLeft });
+  };
 
   // Close when clicking outside
   useEffect(() => {
@@ -16,6 +26,18 @@ export default function ColumnFilter({ columnKey, currentFilter, setFilter, plac
     document.addEventListener("mousedown", handleClickOutside);
     return () => document.removeEventListener("mousedown", handleClickOutside);
   }, []);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    updatePosition();
+    const handleReposition = () => updatePosition();
+    window.addEventListener('scroll', handleReposition, true);
+    window.addEventListener('resize', handleReposition);
+    return () => {
+      window.removeEventListener('scroll', handleReposition, true);
+      window.removeEventListener('resize', handleReposition);
+    };
+  }, [isOpen, align]);
 
   // Sync external changes
   useEffect(() => {
@@ -39,12 +61,14 @@ export default function ColumnFilter({ columnKey, currentFilter, setFilter, plac
 
   const toggleOpen = (e) => {
     e.stopPropagation();
+    updatePosition();
     setIsOpen(prev => !prev);
   };
 
   return (
     <div className="relative inline-block ml-1.5" ref={wrapperRef}>
       <button
+        type="button"
         onClick={toggleOpen}
         className={`p-1 rounded transition-colors ${
           currentFilter
@@ -57,8 +81,9 @@ export default function ColumnFilter({ columnKey, currentFilter, setFilter, plac
       </button>
 
       {isOpen && (
-        <div 
-          className="absolute top-full left-0 mt-1 w-48 bg-white border border-gray-200 rounded-xl shadow-xl z-50 overflow-hidden font-sans"
+        <div
+          style={{ position: 'fixed', top: `${popoverPos.top}px`, left: `${popoverPos.left}px`, zIndex: 9999 }}
+          className="w-48 bg-white border border-gray-200 rounded-xl shadow-xl overflow-hidden font-sans"
           onClick={(e) => e.stopPropagation()}
         >
           <form onSubmit={handleApply} className="p-3">

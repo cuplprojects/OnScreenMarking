@@ -397,7 +397,7 @@ export default function SectionConfig() {
     // Validate paper total questions
     if (selectedPaper && selectedPaper.totalQuestions && bTotalQ !== selectedPaper.totalQuestions) {
       message.warning(
-        `Note: Batch #${bId} has ${bTotalQ} questions, while paper indicates ${selectedPaper.totalQuestions} questions.`
+        `Note: Batch ${bId} has ${bTotalQ} questions, while paper indicates ${selectedPaper.totalQuestions} questions.`
       );
     }
 
@@ -417,7 +417,7 @@ export default function SectionConfig() {
           overwriteExisting: true
         });
       }
-      message.success(`Batch #${bId} imported successfully!`);
+      message.success(`Batch ${bId} imported successfully!`);
       setShowImportMasterModal(false);
       await fetchSections();
       await fetchPaperDetails();
@@ -640,14 +640,14 @@ export default function SectionConfig() {
         if (editingSectionId) {
           const res = await sectionService.updateProjectPaperSection(editingSectionId, projectPaperSectionData);
           if (res?.batchId && res.batchId !== projectPaperSectionData.batchId) {
-            message.success(`Section updated and branched to new Batch #${res.batchId}`);
+            message.success(`Section updated and branched to new Batch ${res.batchId}`);
           } else {
             message.success('Project paper section updated successfully');
           }
         } else {
           const res = await sectionService.createProjectPaperSection(projectPaperSectionData);
           if (res?.batchId) {
-            message.success(`Section created in Batch #${res.batchId}`);
+            message.success(`Section created in Batch ${res.batchId}`);
           } else {
             message.success('Project paper section created successfully');
           }
@@ -1647,7 +1647,7 @@ export default function SectionConfig() {
     // Duplicate batch check (excluding current batch being edited)
     const matchedBatchId = findMatchingBatch(newBatchSections, editBatchId && editBatchId > 0 ? editBatchId : null);
     if (matchedBatchId) {
-      const msg = `Same section configuration batch already exists (Batch #${matchedBatchId})`;
+      const msg = `Same section configuration batch already exists (Batch ${matchedBatchId})`;
       message.warning(msg, 6000);
       setDuplicateBatchWarning({
         batchId: matchedBatchId,
@@ -1700,7 +1700,7 @@ export default function SectionConfig() {
       } catch (batchErr) {
         if (batchErr.response?.status === 409 || batchErr.response?.data?.existingBatchId) {
           const dupBatchId = batchErr.response?.data?.existingBatchId;
-          const msg = batchErr.response?.data?.message || `Same section configuration batch already exists (Batch #${dupBatchId})`;
+          const msg = batchErr.response?.data?.message || `Same section configuration batch already exists (Batch ${dupBatchId})`;
           message.warning(msg, 6000);
           setDuplicateBatchWarning({ batchId: dupBatchId, message: msg });
           setNewBatchSaving(false);
@@ -1744,7 +1744,7 @@ export default function SectionConfig() {
           }
         }
 
-        message.success(`Batch #${newBatchId} created and linked to paper successfully!`);
+        message.success(`Batch ${newBatchId} created and linked to paper successfully!`);
         setShowCreateBatchModal(false);
         setNewBatchSections([]);
         await fetchSections();
@@ -2313,7 +2313,7 @@ export default function SectionConfig() {
                               </span>
                               {section.batchId && (
                                 <span className="text-[9px] font-bold px-1.5 py-0.5 bg-teal-50 text-teal-800 border border-teal-200/60 rounded">
-                                  Batch #{section.batchId}
+                                  Batch {section.batchId}
                                 </span>
                               )}
                             </div>
@@ -2999,7 +2999,7 @@ export default function SectionConfig() {
                 Same Section Configuration Batch Already Exists
               </h3>
               <p className="text-xs text-gray-600 text-center mb-6 leading-relaxed">
-                An identical section batch with the exact same sections, questions, marks, and optional rules already exists as <strong className="text-teal-800 font-black">Batch #{duplicateBatchWarning.batchId}</strong>. A new duplicate batch cannot be created.
+                An identical section batch with the exact same sections, questions, marks, and optional rules already exists as <strong className="text-teal-800 font-black">Batch {duplicateBatchWarning.batchId}</strong>. A new duplicate batch cannot be created.
               </p>
               <div className="flex flex-col sm:flex-row gap-2.5">
                 <button
@@ -3015,7 +3015,7 @@ export default function SectionConfig() {
                   className="flex-1 py-2.5 px-4 bg-teal-700 hover:bg-teal-800 text-white rounded-xl text-xs font-black shadow-xs transition-all flex items-center justify-center gap-2 cursor-pointer"
                 >
                   <Eye size={15} />
-                  <span>See Preview of Batch #{duplicateBatchWarning.batchId}</span>
+                  <span>See Preview of Batch {duplicateBatchWarning.batchId}</span>
                 </button>
                 <button
                   type="button"
@@ -3162,7 +3162,7 @@ export default function SectionConfig() {
                             </button>
                             <div className="flex items-center gap-2">
                               <span className="font-black text-xs px-2.5 py-1 rounded-md bg-teal-700 text-white shadow-xs">
-                                Batch #{previewModalBatchId}
+                                Batch {previewModalBatchId}
                               </span>
                               <span className="text-xs sm:text-sm font-bold text-gray-900">
                                 Template Preview
@@ -3361,7 +3361,7 @@ export default function SectionConfig() {
                                 <div className="p-3.5 flex items-center justify-between gap-3 flex-wrap">
                                   <div className="flex items-center gap-3">
                                     <span className="font-bold text-xs px-2.5 py-1 rounded-lg bg-teal-700 text-white shadow-xs">
-                                      Batch #{bId}
+                                      Batch {bId}
                                     </span>
                                     <div>
                                       <span className="font-bold text-xs sm:text-sm text-gray-900 block">
@@ -3446,7 +3446,7 @@ export default function SectionConfig() {
                         onClick={() => handleImportBatch(previewModalBatchId, batchMap[previewModalBatchId] || [])}
                         className="px-4 py-1.5 bg-teal-700 hover:bg-teal-800 text-white rounded-lg text-xs font-black transition-all cursor-pointer shadow-xs disabled:opacity-50"
                       >
-                        {importingMasters ? "Importing..." : `Import Batch #${previewModalBatchId}`}
+                        {importingMasters ? "Importing..." : `Import Batch ${previewModalBatchId}`}
                       </button>
                     </>
                   ) : (

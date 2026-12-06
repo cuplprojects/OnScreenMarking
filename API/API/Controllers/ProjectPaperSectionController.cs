@@ -435,21 +435,7 @@ namespace API.Controllers
 
                 // ── Update existing Scripts with BatchId ─────────────────────────────
                 // When sections are configured, all existing scripts for this project paper should get the BatchId
-                var existingScripts = await _context.Scripts
-                    .Where(s => s.ProjectPaperId == projectPaper.Id && s.BatchId == null)
-                    .ToListAsync();
-                
-                foreach (var script in existingScripts)
-                {
-                    script.BatchId = resolvedBatchId;
-                    script.UpdatedAt = DateTime.UtcNow;
-                    _context.Scripts.Update(script);
-                }
-                
-                if (existingScripts.Any())
-                {
-                    await _context.SaveChangesAsync();
-                }
+                await SyncScriptsBatchIdAsync(projectPaper.Id, resolvedBatchId);
 
                 // ── QuestionMasters: replace all rows for this batch+section ─────────
                 var existingQMs = await _context.QuestionMasters
@@ -889,21 +875,7 @@ namespace API.Controllers
                     // When sections are updated, all existing scripts for this project paper should get the BatchId
                     if (projectPaper != null)
                     {
-                        var existingScripts = await _context.Scripts
-                            .Where(s => s.ProjectPaperId == projectPaper.Id && s.BatchId == null)
-                            .ToListAsync();
-                        
-                        foreach (var script in existingScripts)
-                        {
-                            script.BatchId = master.BatchId;
-                            script.UpdatedAt = DateTime.UtcNow;
-                            _context.Scripts.Update(script);
-                        }
-                        
-                        if (existingScripts.Any())
-                        {
-                            await _context.SaveChangesAsync();
-                        }
+                        await SyncScriptsBatchIdAsync(projectPaper.Id, master.BatchId);
                     }
 
                     return Ok(new { success = true, message = "Section updated successfully", batchId = master.BatchId, sectionId = master.Id });
@@ -1004,6 +976,7 @@ namespace API.Controllers
                     }
                     projectPaper.UpdatedAt = DateTime.UtcNow;
                     await _context.SaveChangesAsync();
+                    await SyncScriptsBatchIdAsync(projectPaper.Id, projectPaper.BatchId);
                     return Ok(new { success = true, message = "Section removed from paper" });
                 }
 
@@ -1034,6 +1007,10 @@ namespace API.Controllers
                         pp.UpdatedAt           = DateTime.UtcNow;
                     }
                     await _context.SaveChangesAsync();
+                    foreach (var pp in affectedPapers)
+                    {
+                        await SyncScriptsBatchIdAsync(pp.Id, null);
+                    }
                 }
 
                 return Ok(new { success = true, message = "Section deleted successfully" });
@@ -1114,6 +1091,7 @@ namespace API.Controllers
                     }
                 }
                 await _context.SaveChangesAsync();
+                await SyncScriptsBatchIdAsync(projectPaper.Id, batchId);
 
                 int? targetUniId = projectPaper.Paper?.UniversityId;
                 _dailyAllocationService.TriggerAutoAllocationBackground(targetUniId);
@@ -1255,6 +1233,7 @@ namespace API.Controllers
                     }
                 }
                 await _context.SaveChangesAsync();
+                await SyncScriptsBatchIdAsync(projectPaper.Id, resolvedBatchId);
 
                 int? targetUniId = projectPaper.Paper?.UniversityId;
                 _dailyAllocationService.TriggerAutoAllocationBackground(targetUniId);
@@ -1351,6 +1330,15 @@ namespace API.Controllers
                         }).ToList()
                 };
             }).ToList();
+        }
+
+        private Task<int> SyncScriptsBatchIdAsync(int projectPaperId, int? batchId)
+        {
+            return _context.Scripts
+                .Where(s => s.ProjectPaperId == projectPaperId)
+                .ExecuteUpdateAsync(setter => setter
+                    .SetProperty(s => s.BatchId, batchId)
+                    .SetProperty(s => s.UpdatedAt, DateTime.UtcNow));
         }
     }
 }

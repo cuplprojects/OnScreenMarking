@@ -1061,6 +1061,7 @@ namespace API.Controllers
                             targetPp.UpdatedAt = DateTime.UtcNow;
                             _context.ProjectPapers.Update(targetPp);
                             await _context.SaveChangesAsync();
+                            await SyncScriptsBatchIdAsync(targetPp.Id, targetPp.BatchId);
                             sectionsConfiguredCount++;
                         }
                         else if (explicitMasterSections.Any())
@@ -1070,6 +1071,7 @@ namespace API.Controllers
                             targetPp.UpdatedAt = DateTime.UtcNow;
                             _context.ProjectPapers.Update(targetPp);
                             await _context.SaveChangesAsync();
+                            await SyncScriptsBatchIdAsync(targetPp.Id, targetPp.BatchId);
                             sectionsConfiguredCount++;
                         }
                     }
@@ -1299,6 +1301,7 @@ namespace API.Controllers
                 paper.UpdatedAt = DateTime.UtcNow;
 
                 // Update ProjectPaper details if projectId is provided
+                (int ppId, int? batchId)? updatedPpBatchToSync = null;
                 if (paperDto.ProjectId.HasValue && paperDto.ProjectId.Value > 0)
                 {
                     var pp = await _context.ProjectPapers.FirstOrDefaultAsync(x => x.PaperId == paper.PaperId && x.ProjectId == paperDto.ProjectId.Value);
@@ -1310,6 +1313,7 @@ namespace API.Controllers
                         {
                             pp.BatchId = null;
                             pp.IsSectionConfigured = false;
+                            updatedPpBatchToSync = (pp.Id, null);
                             var existingSecs = await _context.Sections.Where(s => s.PaperId == paper.PaperId).ToListAsync();
                             if (existingSecs.Any())
                             {
@@ -1320,6 +1324,7 @@ namespace API.Controllers
                         {
                             pp.BatchId = resolvedNewBatchId.Value;
                             pp.IsSectionConfigured = true;
+                            updatedPpBatchToSync = (pp.Id, resolvedNewBatchId.Value);
                         }
                         pp.IsActive = paperDto.IsActive;
                         pp.UpdatedAt = DateTime.UtcNow;
@@ -1378,6 +1383,24 @@ namespace API.Controllers
                 _context.Papers.Update(paper);
 
                 await _context.SaveChangesAsync();
+
+                if (updatedPpBatchToSync.HasValue)
+                {
+                    await SyncScriptsBatchIdAsync(updatedPpBatchToSync.Value.ppId, updatedPpBatchToSync.Value.batchId);
+                }
+
+                int? triggerUniId = paper.UniversityId ?? paperDto.UniversityId;
+                if ((!triggerUniId.HasValue || triggerUniId.Value <= 0) && paperDto.ProjectId.HasValue && paperDto.ProjectId.Value > 0)
+                {
+                    triggerUniId = await _context.Projects
+                        .Where(p => p.ProjectId == paperDto.ProjectId.Value)
+                        .Select(p => (int?)p.UniversityId)
+                        .FirstOrDefaultAsync();
+                }
+                if (triggerUniId.HasValue && triggerUniId.Value > 0)
+                {
+                    _dailyAllocationService.TriggerAutoAllocationBackground(triggerUniId.Value);
+                }
 
                 return Ok(new { success = true, message = "Paper updated successfully" });
             }
@@ -1910,12 +1933,12 @@ namespace API.Controllers
                         decimal sumM = batchSecs.Sum(sm => sm.TotalMarks);
                         if (sumQ != totalQ)
                         {
-                            errors.Add($"Row {rowNo}: TotalQuestions ({totalQ}) must match Batch #{batchId.Value} total questions ({sumQ}).");
+                            errors.Add($"Row {rowNo}: TotalQuestions ({totalQ}) must match Batch {batchId.Value} total questions ({sumQ}).");
                             continue;
                         }
                         if (sumM > maxMarks)
                         {
-                            errors.Add($"Row {rowNo}: MaxMarks ({maxMarks}) cannot be less than Batch #{batchId.Value} total marks ({sumM}).");
+                            errors.Add($"Row {rowNo}: MaxMarks ({maxMarks}) cannot be less than Batch {batchId.Value} total marks ({sumM}).");
                             continue;
                         }
                     }
@@ -1979,6 +2002,15 @@ namespace API.Controllers
             {
                 return StatusCode(500, new { success = false, message = "An unexpected error occurred while importing papers." });
             }
+        }
+
+        private Task<int> SyncScriptsBatchIdAsync(int projectPaperId, int? batchId)
+        {
+            return _context.Scripts
+                .Where(s => s.ProjectPaperId == projectPaperId)
+                .ExecuteUpdateAsync(setter => setter
+                    .SetProperty(s => s.BatchId, batchId)
+                    .SetProperty(s => s.UpdatedAt, DateTime.UtcNow));
         }
     }
 }

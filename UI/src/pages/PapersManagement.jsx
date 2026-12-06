@@ -2560,7 +2560,7 @@ export default function PapersManagement({ isTab = false }) {
   return (
     <div className="min-h-screen bg-gray-50/50 pb-12 w-full">
       {!isTab && (
-        <div className="bg-white border-b border-gray-200 px-6 lg:px-10 pb-0 pt-6 shadow-sm sticky top-0 z-20">
+        <div className="bg-white border-b border-gray-200 px-6 lg:px-10 pb-0 pt-6 shadow-sm sticky top-0 z-40">
           <ProjectConfigHeader />
         </div>
       )}
@@ -2889,22 +2889,6 @@ export default function PapersManagement({ isTab = false }) {
                                       field="paperCode"
                                       hasFilter={true}
                                       className="sticky left-0 z-20 bg-gray-50 border-r border-gray-200/80 shadow-[2px_0_6px_-2px_rgba(0,0,0,0.06)]"
-                                      customFilter={
-                                        <div className="flex items-center gap-0.5" onClick={(e) => e.stopPropagation()}>
-                                          <ColumnFilter columnKey="paperCode" currentFilter={filters.paperCode} setFilter={setFilter} placeholder="Filter code..." title="Filter by paper code" />
-                                          <ColumnFilter
-                                            columnKey="statusFilter"
-                                            currentFilter={filters.statusFilter}
-                                            setFilter={setFilter}
-                                            title="Filter by status"
-                                            options={[
-                                              { value: '', label: 'All Statuses' },
-                                              { value: 'ready_for_allocation', label: 'Configured' },
-                                              { value: 'sections_missing', label: 'Not Configured' }
-                                            ]}
-                                          />
-                                        </div>
-                                      }
                                     />
                                   )}
                                   {visibleColumns.paperName && <SortHeader label="Paper Name" field="paperName" hasFilter={true} />}
@@ -4941,7 +4925,7 @@ export default function PapersManagement({ isTab = false }) {
                                         <div className="p-3.5 flex items-center justify-between gap-3 flex-wrap">
                                           <div className="flex items-center gap-3 flex-1">
                                             <span className="font-extrabold text-xs px-2.5 py-1 rounded-lg bg-teal-700 text-white shadow-2xs">
-                                              Batch #{bId}
+                                              Batch {bId}
                                             </span>
                                             <div className="flex-1">
                                               <span className="font-bold text-xs text-gray-900 block">
@@ -4999,7 +4983,7 @@ export default function PapersManagement({ isTab = false }) {
                                         {isPreviewOpen && (
                                           <div className="border-t border-teal-100 p-3.5 bg-teal-50/40 rounded-b-xl space-y-3 animate-in fade-in duration-150">
                                             <div className="text-[10px] font-extrabold uppercase tracking-wider text-teal-900">
-                                              Section & Questions Configuration for Batch #{bId}:
+                                              Section & Questions Configuration for Batch {bId}:
                                             </div>
                                             <div className="grid grid-cols-1 gap-2.5">
                                               {bSections.map(sec => {
@@ -6219,7 +6203,7 @@ export default function PapersManagement({ isTab = false }) {
                                             <div className="flex items-center justify-between gap-2 flex-1 min-w-0">
                                               <div className="flex items-center gap-2 min-w-0">
                                                 <span className="font-extrabold text-xs px-2.5 py-1 rounded-lg bg-teal-700 text-white shadow-2xs shrink-0">
-                                                  Batch #{activeSelectedBatchId}
+                                                  Batch {activeSelectedBatchId}
                                                 </span>
                                                 <div className="min-w-0">
                                                   <span
@@ -6316,7 +6300,7 @@ export default function PapersManagement({ isTab = false }) {
                                                       className="w-4 h-4 rounded text-teal-700 focus:ring-teal-500 border-gray-300 shrink-0 cursor-pointer"
                                                     />
                                                     <span className={`font-extrabold text-xs px-2 py-0.5 rounded-md shrink-0 ${isSelected ? 'bg-teal-700 text-white' : 'bg-gray-100 text-gray-700'}`}>
-                                                      Batch #{bId}
+                                                      Batch {bId}
                                                     </span>
                                                     <span
                                                       className="font-bold text-xs text-gray-900 truncate"
@@ -6339,7 +6323,7 @@ export default function PapersManagement({ isTab = false }) {
                                                           ? "text-teal-800 bg-teal-100 hover:bg-teal-200 shadow-2xs font-bold ring-1 ring-teal-300"
                                                           : "text-gray-400 hover:text-teal-700 hover:bg-gray-100"
                                                       }`}
-                                                      title={currentPreviewBatchId === bId ? `Hide preview for Batch #${bId}` : `Preview Batch #${bId}`}
+                                                      title={currentPreviewBatchId === bId ? `Hide preview for Batch ${bId}` : `Preview Batch ${bId}`}
                                                     >
                                                       <Eye size={15} />
                                                     </button>
@@ -6362,7 +6346,7 @@ export default function PapersManagement({ isTab = false }) {
                                       if (bSections.length === 0) {
                                         return (
                                           <div className="p-4 bg-white rounded-xl border border-dashed border-gray-200 text-center text-xs text-gray-400 font-medium">
-                                            No sections found in Batch #{previewId}.
+                                            No sections found in Batch {previewId}.
                                           </div>
                                         );
                                       }
@@ -6372,7 +6356,7 @@ export default function PapersManagement({ isTab = false }) {
                                           <div className="text-[10px] font-extrabold uppercase tracking-wider text-teal-900 flex items-center justify-between">
                                             <span className="flex items-center gap-1.5">
                                               <Eye size={12} className="text-teal-700" />
-                                              Section &amp; Questions Preview for Batch #{previewId}:
+                                              Section &amp; Questions Preview for Batch {previewId}:
                                             </span>
                                           </div>
 
