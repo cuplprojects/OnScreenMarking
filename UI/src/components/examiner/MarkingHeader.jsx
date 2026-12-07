@@ -78,7 +78,7 @@ export const MarkingHeader = ({
           }`}
           title={submitDisabledReason || 'Submit evaluation'}
         >
-          {saving ? 'Saving...' : remainingSeconds > 0 ? `Submit (${formatCountdown(remainingSeconds)})` : 'Submit'}
+          {saving ? 'Saving...' : 'Submit'}
         </button>
       )}
     </div>

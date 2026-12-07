@@ -29,7 +29,9 @@ export const ProctorWarningBanner = ({ proctorWarning }) => {
         <AlertCircle size={16} />
         <span>
           <strong>PROCTOR ALERT:</strong> {
-            proctorWarning === "No Face"
+            proctorWarning === "No Camera"
+              ? "No camera detected or camera permission denied. Please connect and allow your camera to view or evaluate scripts."
+              : proctorWarning === "No Face"
               ? "No face detected in the live camera feed. Please ensure your face is fully visible and looking at the screen."
               : proctorWarning === "Multiple Faces"
               ? "Multiple people detected in frame. Proctoring rules permit only the assigned examiner to mark papers."

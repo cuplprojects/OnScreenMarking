@@ -148,6 +148,7 @@ namespace API.Controllers
                     .Include(s => s.ProjectPaper).ThenInclude(pp => pp.Paper)
                         .ThenInclude(p => p.SubjectPapers)
                             .ThenInclude(sp => sp.Subject)
+                    .Include(s => s.ProjectPaper).ThenInclude(pp => pp.Project)
                     .FirstOrDefaultAsync(s => s.Id == id);
 
                 if (script == null)
@@ -176,6 +177,17 @@ namespace API.Controllers
                         .SumAsync(qm => qm.Marks);
                 }
 
+                int? universityId = script.ProjectPaper?.Paper?.UniversityId
+                    ?? script.ProjectPaper?.Project?.UniversityId;
+                bool isFaceDetectionEnabled = false;
+                if (universityId.HasValue && universityId.Value > 0)
+                {
+                    isFaceDetectionEnabled = await _context.Universities
+                        .Where(u => u.UniversityId == universityId.Value)
+                        .Select(u => u.IsFaceDetectionEnabled)
+                        .FirstOrDefaultAsync();
+                }
+
                 var scriptDto = new ScriptDto
                 {
                     Id = script.Id,
@@ -199,7 +211,8 @@ namespace API.Controllers
                     PaperCode = script.ProjectPaper?.Paper?.PaperCode,
                     SubjectId = subjectPaper?.SubjectId,
                     SubjectName = subjectPaper?.Subject?.SubName,
-                    QuestionPaperPdfUrl = script.ProjectPaper?.QuestionPaperPdfUrl
+                    QuestionPaperPdfUrl = script.ProjectPaper?.QuestionPaperPdfUrl,
+                    IsFaceDetectionEnabled = isFaceDetectionEnabled
                 };
 
                 return Ok(scriptDto);

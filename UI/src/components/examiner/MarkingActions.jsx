@@ -1,29 +1,29 @@
 import React from "react";
 import { Save, RotateCcw, Type } from "lucide-react";
-import { formatCountdown } from "./MarkingHeader";
 
 export const MarkingActions = ({
   isMarkingSubmitted,
   isEffectiveReadOnly,
-  remainingSeconds,
-  timePerCopyMinutes,
+  isFaceDetectionBlocked = false,
+  saving = false,
   onSaveMarks
 }) => {
   if (isMarkingSubmitted) return null;
+  const isDisabled = isEffectiveReadOnly || saving || isFaceDetectionBlocked;
   return (
     <div className="flex flex-col gap-2 shrink-0">
       <div className="grid gap-2 grid-cols-2">
         <button 
           onClick={onSaveMarks}
-          disabled={isEffectiveReadOnly || remainingSeconds > 0}
+          disabled={isDisabled}
           className="flex items-center justify-center gap-1.5 bg-white border border-teal-200 text-teal-700 hover:bg-teal-50 disabled:bg-gray-100 disabled:text-gray-400 font-semibold py-2 rounded-md shadow-sm transition-colors text-xs uppercase disabled:cursor-not-allowed cursor-pointer"
-          title={remainingSeconds > 0 ? `Save locked. Spend at least ${timePerCopyMinutes} min on this copy (${formatCountdown(remainingSeconds)} left)` : "Save draft marks"}
+          title={isFaceDetectionBlocked ? "Camera and face verification required to save draft" : "Save draft marks"}
         >
-          <Save size={15} /> Save {remainingSeconds > 0 ? `(${formatCountdown(remainingSeconds)})` : ''}
+          <Save size={15} /> Save
         </button>
         <button 
           onClick={() => { if (window.confirm("Reset all marks?")) window.location.reload(); }}
-          disabled={isEffectiveReadOnly}
+          disabled={isEffectiveReadOnly || isFaceDetectionBlocked}
           className="flex items-center justify-center gap-1.5 bg-white border border-gray-200 text-gray-600 hover:bg-gray-50 disabled:bg-gray-100 disabled:text-gray-400 font-semibold py-2 rounded-md shadow-sm transition-colors text-xs uppercase disabled:cursor-not-allowed cursor-pointer"
         >
           <RotateCcw size={15} /> Reset

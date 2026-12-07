@@ -29,7 +29,8 @@ namespace API.Controllers
             [FromQuery] string? search = null,
             [FromQuery] string? sortField = null,
             [FromQuery] string? sortOrder = null,
-            [FromQuery] bool? isActive = null)
+            [FromQuery] bool? isActive = null,
+            [FromQuery] bool? isFaceDetectionEnabled = null)
         {
             try
             {
@@ -39,11 +40,10 @@ namespace API.Controllers
                 {
                     query = query.Where(u => u.IsActive == isActive.Value);
                 }
-                else
+
+                if (isFaceDetectionEnabled.HasValue)
                 {
-                    // For backward compatibility when not explicitly asking for all
-                    // We might still want to return active only if no page parameter is passed,
-                    // but for Admin pages, we want all. Let's return all if isActive is not provided.
+                    query = query.Where(u => u.IsFaceDetectionEnabled == isFaceDetectionEnabled.Value);
                 }
 
                 if (!string.IsNullOrEmpty(search))
@@ -63,6 +63,8 @@ namespace API.Controllers
                         query = isDesc ? query.OrderByDescending(u => u.UniversityName) : query.OrderBy(u => u.UniversityName);
                     else if (sortField.Equals("isActive", StringComparison.OrdinalIgnoreCase))
                         query = isDesc ? query.OrderByDescending(u => u.IsActive) : query.OrderBy(u => u.IsActive);
+                    else if (sortField.Equals("isFaceDetectionEnabled", StringComparison.OrdinalIgnoreCase))
+                        query = isDesc ? query.OrderByDescending(u => u.IsFaceDetectionEnabled) : query.OrderBy(u => u.IsFaceDetectionEnabled);
                     else if (sortField.Equals("createdAt", StringComparison.OrdinalIgnoreCase))
                         query = isDesc ? query.OrderByDescending(u => u.CreatedAt) : query.OrderBy(u => u.CreatedAt);
                     else
@@ -89,6 +91,7 @@ namespace API.Controllers
                         u.UniversityId,
                         u.UniversityName,
                         u.IsActive,
+                        u.IsFaceDetectionEnabled,
                         u.CreatedAt,
                         u.UpdatedAt,
                         AssignmentTypes = u.AssignmentTypes.Select(at => new
@@ -164,23 +167,31 @@ namespace API.Controllers
 
         [HttpPost]
         [RequirePermission("CREATE_UNIVERSITY")]
-        public async Task<ActionResult<University>> CreateUniversity([FromBody] University university)
+        public async Task<ActionResult<University>> CreateUniversity([FromBody] UniversityUpsertDto dto)
         {
             try
             {
-                if (string.IsNullOrWhiteSpace(university.UniversityName))
+                if (dto == null || string.IsNullOrWhiteSpace(dto.UniversityName))
                     return BadRequest(new { success = false, message = "University name is required" });
 
-                var trimmedName = university.UniversityName.Trim();
+                bool isAdmin = IsAdminUser();
+                if (dto.IsFaceDetectionEnabled == true && !isAdmin)
+                    return StatusCode(403, new { success = false, message = "Only admin users can edit face detection settings." });
+
+                var trimmedName = dto.UniversityName.Trim();
                 var duplicate = await _context.Universities
                     .AnyAsync(u => u.UniversityName.ToLower() == trimmedName.ToLower());
                 if (duplicate)
                     return BadRequest(new { success = false, message = $"University '{trimmedName}' already exists" });
 
-                university.UniversityName = trimmedName;
-                university.UniversityId = 0; // Prevent mass assignment ID injection (M8)
-                university.CreatedAt = DateTime.UtcNow;
-                university.UpdatedAt = DateTime.UtcNow;
+                var university = new University
+                {
+                    UniversityName = trimmedName,
+                    IsActive = dto.IsActive,
+                    IsFaceDetectionEnabled = isAdmin ? (dto.IsFaceDetectionEnabled ?? false) : false,
+                    CreatedAt = DateTime.UtcNow,
+                    UpdatedAt = DateTime.UtcNow
+                };
 
                 _context.Universities.Add(university);
                 await _context.SaveChangesAsync();
@@ -195,7 +206,7 @@ namespace API.Controllers
 
         [HttpPut("{id}")]
         [RequirePermission("UPDATE_UNIVERSITY")]
-        public async Task<IActionResult> UpdateUniversity(int id, [FromBody] University university)
+        public async Task<IActionResult> UpdateUniversity(int id, [FromBody] UniversityUpsertDto dto)
         {
             try
             {
@@ -203,17 +214,25 @@ namespace API.Controllers
                 if (existingUniversity == null)
                     return NotFound(new { success = false, message = "University not found" });
 
-                if (string.IsNullOrWhiteSpace(university.UniversityName))
+                if (dto == null || string.IsNullOrWhiteSpace(dto.UniversityName))
                     return BadRequest(new { success = false, message = "University name is required" });
 
-                var trimmedName = university.UniversityName.Trim();
+                var trimmedName = dto.UniversityName.Trim();
                 var duplicate = await _context.Universities
                     .AnyAsync(u => u.UniversityId != id && u.UniversityName.ToLower() == trimmedName.ToLower());
                 if (duplicate)
                     return BadRequest(new { success = false, message = $"University '{trimmedName}' already exists" });
 
+                if (dto.IsFaceDetectionEnabled.HasValue && dto.IsFaceDetectionEnabled.Value != existingUniversity.IsFaceDetectionEnabled)
+                {
+                    if (!IsAdminUser())
+                        return StatusCode(403, new { success = false, message = "Only admin users can edit face detection settings." });
+
+                    existingUniversity.IsFaceDetectionEnabled = dto.IsFaceDetectionEnabled.Value;
+                }
+
                 existingUniversity.UniversityName = trimmedName;
-                existingUniversity.IsActive = university.IsActive;
+                existingUniversity.IsActive = dto.IsActive;
                 existingUniversity.UpdatedAt = DateTime.UtcNow;
 
                 _context.Universities.Update(existingUniversity);
@@ -262,11 +281,13 @@ namespace API.Controllers
                         continue;
                     }
 
+                    bool isAdmin = IsAdminUser();
                     batchNames.Add(key);
                     toAdd.Add(new University
                     {
                         UniversityName = name,
                         IsActive = item.IsActive ?? true,
+                        IsFaceDetectionEnabled = isAdmin ? (item.IsFaceDetectionEnabled ?? false) : false,
                         CreatedAt = DateTime.UtcNow,
                         UpdatedAt = DateTime.UtcNow
                     });
@@ -395,6 +416,7 @@ namespace API.Controllers
                         u.UniversityId,
                         u.UniversityName,
                         u.IsActive,
+                        u.IsFaceDetectionEnabled,
                         u.CreatedAt,
                         u.UpdatedAt,
                         Departments = u.Departments.Select(d => new { d.DepartmentId }).ToList(),
@@ -415,6 +437,15 @@ namespace API.Controllers
             {
                 return StatusCode(500, new { success = false, message = "An unexpected error occurred while processing your request." });
             }
+        }
+
+        private bool IsAdminUser()
+        {
+            var userType = User.FindFirst("userType")?.Value
+                ?? User.FindFirst(System.Security.Claims.ClaimTypes.Role)?.Value
+                ?? "";
+            return userType.Equals("admin", StringComparison.OrdinalIgnoreCase)
+                || userType.Equals("superadmin", StringComparison.OrdinalIgnoreCase);
         }
 
         private async Task<bool> HasPermissionAsync(string permission)
@@ -634,6 +665,13 @@ namespace API.Controllers
                 return StatusCode(500, new { success = false, message = "An unexpected error occurred while processing your request." });
             }
         }
+    }
+
+    public class UniversityUpsertDto
+    {
+        public string UniversityName { get; set; } = string.Empty;
+        public bool IsActive { get; set; } = true;
+        public bool? IsFaceDetectionEnabled { get; set; }
     }
 
     public class UniversityAssignmentSettingDto

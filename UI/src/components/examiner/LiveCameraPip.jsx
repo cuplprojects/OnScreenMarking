@@ -20,14 +20,18 @@ export const LiveCameraPip = ({ videoRef, proctorWarning }) => (
       <div className="absolute inset-0 bg-red-950/90 backdrop-blur-[2px] flex flex-col items-center justify-center p-2 text-center select-none animate-fade-in z-20">
         <AlertTriangle size={20} className="text-red-300" />
         <h4 className="font-extrabold text-red-200 text-[10px] leading-tight mt-1 uppercase tracking-wider">
-          {proctorWarning === "No Face" 
+          {proctorWarning === "No Camera"
+            ? "No Camera"
+            : proctorWarning === "No Face" 
             ? "No Face" 
             : proctorWarning === "Multiple Faces"
             ? "Multiple People!"
             : "Mismatch!"}
         </h4>
         <p className="text-[8px] text-red-300 mt-0.5 leading-tight">
-          {proctorWarning === "No Face"
+          {proctorWarning === "No Camera"
+            ? "Connect or enable camera."
+            : proctorWarning === "No Face"
             ? "Please look at camera feed."
             : proctorWarning === "Multiple Faces"
             ? "Only one person permitted."

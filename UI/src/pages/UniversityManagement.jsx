@@ -11,13 +11,15 @@ import { MASTER_TEMPLATES } from '../constants/masterTemplates';
 import { downloadMasterExcelTemplate } from '../utils/masterExcel';
 
 export default function UniversityManagement() {
-  const { hasPermission } = useAuth();
+  const { userType, hasPermission } = useAuth();
+  const isAdmin = userType === 'admin' || userType === 'superadmin';
   const [showFormModal, setShowFormModal] = useState(false);
   const [showImportModal, setShowImportModal] = useState(false);
   const [editingId, setEditingId] = useState(null);
   const [formData, setFormData] = useState({
     universityName: '',
-    isActive: true
+    isActive: true,
+    isFaceDetectionEnabled: false
   });
   const [saving, setSaving] = useState(false);
   const [universityToDelete, setUniversityToDelete] = useState(null);
@@ -54,14 +56,19 @@ export default function UniversityManagement() {
     e.preventDefault();
     try {
       setSaving(true);
+      const payload = {
+        universityName: formData.universityName,
+        isActive: formData.isActive,
+        ...(isAdmin ? { isFaceDetectionEnabled: Boolean(formData.isFaceDetectionEnabled) } : {})
+      };
       if (editingId) {
-        await universityService.updateUniversity(editingId, formData);
+        await universityService.updateUniversity(editingId, payload);
         message.success('University updated successfully');
       } else {
-        await universityService.createUniversity(formData);
+        await universityService.createUniversity(payload);
         message.success('University created successfully');
       }
-      setFormData({ universityName: '', isActive: true });
+      setFormData({ universityName: '', isActive: true, isFaceDetectionEnabled: false });
       setEditingId(null);
       setShowFormModal(false);
       refreshUniversities();
@@ -76,7 +83,8 @@ export default function UniversityManagement() {
   const handleEdit = (university) => {
     setFormData({
       universityName: university.universityName,
-      isActive: university.isActive
+      isActive: university.isActive,
+      isFaceDetectionEnabled: Boolean(university.isFaceDetectionEnabled)
     });
     setEditingId(university.universityId);
     setShowFormModal(true);
@@ -106,7 +114,7 @@ export default function UniversityManagement() {
   };
 
   const handleCancel = () => {
-    setFormData({ universityName: '', isActive: true });
+    setFormData({ universityName: '', isActive: true, isFaceDetectionEnabled: false });
     setEditingId(null);
     setShowFormModal(false);
   };
@@ -220,6 +228,21 @@ export default function UniversityManagement() {
                         {sortField === 'createdAt' ? (sortOrder === 'asc' ? <ArrowUp size={12}/> : <ArrowDown size={12}/>) : <ArrowUpDown size={12} className="text-gray-300"/>}
                       </div>
                     </th>
+                    <th className="py-2.5 text-center cursor-pointer hover:text-gray-700 transition-colors md:px-6 px-4" onClick={() => handleSort('isFaceDetectionEnabled')}>
+                      <div className="flex items-center justify-center gap-1">
+                        Face Detection
+                        {sortField === 'isFaceDetectionEnabled' ? (sortOrder === 'asc' ? <ArrowUp size={12}/> : <ArrowDown size={12}/>) : <ArrowUpDown size={12} className="text-gray-300"/>}
+                        <ColumnFilter
+                          columnKey="isFaceDetectionEnabled"
+                          currentFilter={filters.isFaceDetectionEnabled}
+                          setFilter={setFilter}
+                          options={[
+                            { label: 'On', value: 'true' },
+                            { label: 'Off', value: 'false' }
+                          ]}
+                        />
+                      </div>
+                    </th>
                     <th className="py-2.5 text-center cursor-pointer hover:text-gray-700 transition-colors md:px-6 px-4" onClick={() => handleSort('isActive')}>
                       <div className="flex items-center justify-center gap-1">
                         Status 
@@ -246,6 +269,16 @@ export default function UniversityManagement() {
                       </td>
                       <td className="py-2.5 text-gray-500 font-medium text-xs md:px-6 px-4">
                         {new Date(university.createdAt).toLocaleDateString()}
+                      </td>
+                      <td className="py-2.5 text-center md:px-6 px-4">
+                        <span className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full font-black text-[9px] uppercase tracking-wider border ${
+                          university.isFaceDetectionEnabled
+                            ? "bg-teal-50 text-teal-700 border-teal-200"
+                            : "bg-gray-50 text-gray-500 border-gray-200"
+                        }`}>
+                          <span className={`w-1.5 h-1.5 rounded-full ${university.isFaceDetectionEnabled ? "bg-teal-600" : "bg-gray-400"}`}></span>
+                          {university.isFaceDetectionEnabled ? "On" : "Off"}
+                        </span>
                       </td>
                       <td className="py-2.5 text-center md:px-6 px-4">
                         <span className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full font-black text-[9px] uppercase tracking-wider border ${
@@ -353,6 +386,44 @@ export default function UniversityManagement() {
                     <span className="font-semibold">Inactive</span>
                   </label>
                 </div>
+              </div>
+
+              <div>
+                <div className="flex items-center justify-between mb-1.5">
+                  <label className="block text-[10px] font-black uppercase text-gray-500 tracking-wider">Face Detection Proctoring</label>
+                  {!isAdmin && (
+                    <span className="text-[10px] font-bold text-amber-700 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded">
+                      Admin Only
+                    </span>
+                  )}
+                </div>
+                <div className={`flex items-center gap-6 text-xs text-gray-700 bg-gray-50/50 border border-gray-200 px-4 py-2 rounded-xl ${!isAdmin ? 'opacity-60 cursor-not-allowed' : ''}`}>
+                  <label className={`flex items-center gap-2 select-none ${isAdmin ? 'cursor-pointer' : 'cursor-not-allowed'}`}>
+                    <input
+                      type="radio"
+                      disabled={!isAdmin}
+                      checked={formData.isFaceDetectionEnabled === true}
+                      onChange={() => isAdmin && setFormData({ ...formData, isFaceDetectionEnabled: true })}
+                      className="w-3.5 h-3.5 text-teal-700 focus:ring-teal-500 accent-teal-600 disabled:cursor-not-allowed"
+                    />
+                    <span className="font-semibold">On</span>
+                  </label>
+                  <label className={`flex items-center gap-2 select-none ${isAdmin ? 'cursor-pointer' : 'cursor-not-allowed'}`}>
+                    <input
+                      type="radio"
+                      disabled={!isAdmin}
+                      checked={formData.isFaceDetectionEnabled === false}
+                      onChange={() => isAdmin && setFormData({ ...formData, isFaceDetectionEnabled: false })}
+                      className="w-3.5 h-3.5 text-teal-700 focus:ring-teal-500 accent-teal-600 disabled:cursor-not-allowed"
+                    />
+                    <span className="font-semibold">Off</span>
+                  </label>
+                </div>
+                <p className="text-[10px] text-gray-400 mt-1">
+                  {isAdmin
+                    ? 'When On, examiners must have an active camera with their face detected to view, annotate, save, or submit scripts.'
+                    : 'Only users with the Admin role can modify face detection settings.'}
+                </p>
               </div>
             </form>
 

@@ -11,6 +11,9 @@ const universityService = {
     if (params.sortField) queryParams.push(`sortField=${params.sortField}`);
     if (params.sortOrder) queryParams.push(`sortOrder=${params.sortOrder}`);
     if (params.isActive !== undefined && params.isActive !== "") queryParams.push(`isActive=${params.isActive}`);
+    if (params.isFaceDetectionEnabled !== undefined && params.isFaceDetectionEnabled !== "") {
+      queryParams.push(`isFaceDetectionEnabled=${params.isFaceDetectionEnabled}`);
+    }
     
     if (queryParams.length > 0) {
       url += '?' + queryParams.join('&');

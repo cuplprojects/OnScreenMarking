@@ -11,6 +11,7 @@ namespace API.Models.DTOs
     {
         public string? UniversityName { get; set; }
         public bool? IsActive { get; set; }
+        public bool? IsFaceDetectionEnabled { get; set; }
     }
 
     public class CollegeBulkImportDto
