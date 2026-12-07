@@ -26,6 +26,7 @@ namespace API.Models.DTOs
         public string? SubjectName { get; set; }
         public int? SubjectId { get; set; }
         public string? QuestionPaperPdfUrl { get; set; }
+        public bool IsFaceDetectionEnabled { get; set; }
     }
 
     public class AssignScriptRequest

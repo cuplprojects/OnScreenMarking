@@ -112,7 +112,7 @@ const compareFaces = (face1, face2) => {
 
 // Modular Subcomponents
 import { MarkingLoadingView, MarkingErrorView, ProctorWarningBanner, SecurityOverlays } from "../components/examiner/MarkingStatusViews";
-import { MarkingHeader, formatCountdown } from "../components/examiner/MarkingHeader";
+import { MarkingHeader } from "../components/examiner/MarkingHeader";
 import { QuestionPaperViewer } from "../components/examiner/QuestionPaperViewer";
 import { QuestionPalette } from "../components/examiner/QuestionPalette";
 import { MarkingActions, RemarksSection } from "../components/examiner/MarkingActions";
@@ -167,6 +167,9 @@ const ExaminerMarking = () => {
   const [totalObtained, setTotalObtained] = useState(0);
   const [remarks, setRemarks] = useState("");
   const [proctorWarning, setProctorWarning] = useState("");
+  const [isFaceDetectionEnabled, setIsFaceDetectionEnabled] = useState(null);
+  const [cameraStatus, setCameraStatus] = useState('idle'); // 'idle' | 'initializing' | 'ready' | 'error'
+  const [faceVerified, setFaceVerified] = useState(false);
   const landmarkerRef = useRef(null);
   const [isLandmarkerLoaded, setIsLandmarkerLoaded] = useState(false);
   const registeredLandmarksRef = useRef(null);
@@ -176,7 +179,9 @@ const ExaminerMarking = () => {
   const [markingStatus, setMarkingStatus] = useState(null); // Track status from markings table
   // Marking is locked/submitted if status in markings table is 'submitted'
   const isMarkingSubmitted = markingStatus === MarkingStatus.SUBMITTED || submitted; 
-  const isEffectiveReadOnly = isReadOnly || isMarkingSubmitted; 
+  const isEffectiveReadOnly = isReadOnly || isMarkingSubmitted;
+  const requiresFaceDetection = isFaceDetectionEnabled === true && !isAdmin && !isCoordinator;
+  const isFaceDetectionBlocked = requiresFaceDetection && (cameraStatus !== 'ready' || !faceVerified || Boolean(proctorWarning)); 
   const [saving, setSaving] = useState(false);
   const [groupSwitchModal, setGroupSwitchModal] = useState(null);
 
@@ -430,28 +435,84 @@ const ExaminerMarking = () => {
   }, []);
 
   useEffect(() => {
-    if (loading) return;
+    if (loading || isFaceDetectionEnabled === null) return;
+
+    if (!requiresFaceDetection) {
+      setCameraStatus('idle');
+      setFaceVerified(true);
+      setProctorWarning('');
+      setStream(prev => {
+        if (prev) prev.getTracks().forEach(track => track.stop());
+        return null;
+      });
+      return;
+    }
+
+    let cancelled = false;
+    let activeStream = null;
 
     const startWebcam = async () => {
+      setCameraStatus('initializing');
+      setFaceVerified(false);
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        setCameraStatus('error');
+        setProctorWarning('No Camera');
+        return;
+      }
       try {
         const mediaStream = await navigator.mediaDevices.getUserMedia({ video: { width: 320, height: 240 } });
+        if (cancelled) {
+          mediaStream.getTracks().forEach(track => track.stop());
+          return;
+        }
+        activeStream = mediaStream;
+        const videoTrack = mediaStream.getVideoTracks()[0];
+        if (videoTrack) {
+          videoTrack.onended = () => {
+            setCameraStatus('error');
+            setFaceVerified(false);
+            setProctorWarning('No Camera');
+          };
+          videoTrack.onmute = () => {
+            setCameraStatus('error');
+            setFaceVerified(false);
+            setProctorWarning('No Camera');
+          };
+          videoTrack.onunmute = () => {
+            if (videoTrack.readyState === 'live' && videoTrack.enabled) {
+              setCameraStatus('ready');
+              setProctorWarning((prev) => (prev === 'No Camera' ? '' : prev));
+            }
+          };
+        }
+        const isTrackLive = !videoTrack || (videoTrack.readyState === 'live' && videoTrack.enabled && !videoTrack.muted);
         setStream(mediaStream);
+        setCameraStatus(isTrackLive ? 'ready' : 'error');
+        if (!isTrackLive) {
+          setProctorWarning('No Camera');
+        }
         if (videoRef.current) {
           videoRef.current.srcObject = mediaStream;
         }
       } catch (err) {
         console.warn("Camera access denied or failed:", err);
+        if (!cancelled) {
+          setCameraStatus('error');
+          setFaceVerified(false);
+          setProctorWarning('No Camera');
+        }
       }
     };
 
     startWebcam();
 
     return () => {
-      if (stream) {
-        stream.getTracks().forEach(track => track.stop());
+      cancelled = true;
+      if (activeStream) {
+        activeStream.getTracks().forEach(track => track.stop());
       }
     };
-  }, [loading]);
+  }, [loading, isFaceDetectionEnabled, requiresFaceDetection]);
 
   useEffect(() => {
     if (stream && videoRef.current && !videoRef.current.srcObject) {
@@ -459,30 +520,50 @@ const ExaminerMarking = () => {
     }
   }, [stream, videoRef.current]); 
 
-  // Dynamic continuous proctoring facial matching
+  // Dynamic continuous proctoring facial matching (only when face detection is enabled for the university)
   useEffect(() => {
-    if (loading || !stream) return;
+    if (loading || !requiresFaceDetection || !stream) return;
 
     let intervalId = null;
+    let initialTimeoutId = null;
     let localLandmarker = null;
+    let cancelled = false;
 
     const setupProctoring = async () => {
       try {
         const { FaceLandmarker, FilesetResolver } = await import(
           "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.8"
         );
+        if (cancelled) return;
         const vision = await FilesetResolver.forVisionTasks(
           "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.8/wasm"
         );
+        if (cancelled) return;
 
-        localLandmarker = await FaceLandmarker.createFromOptions(vision, {
-          baseOptions: {
-            modelAssetPath: "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task",
-            delegate: "GPU"
-          },
-          runningMode: "IMAGE",
-          numFaces: 2
-        });
+        try {
+          localLandmarker = await FaceLandmarker.createFromOptions(vision, {
+            baseOptions: {
+              modelAssetPath: "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task",
+              delegate: "GPU"
+            },
+            runningMode: "IMAGE",
+            numFaces: 2
+          });
+        } catch (gpuErr) {
+          localLandmarker = await FaceLandmarker.createFromOptions(vision, {
+            baseOptions: {
+              modelAssetPath: "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task",
+              delegate: "CPU"
+            },
+            runningMode: "IMAGE",
+            numFaces: 2
+          });
+        }
+
+        if (cancelled) {
+          try { localLandmarker.close(); } catch (e) {}
+          return;
+        }
 
         landmarkerRef.current = localLandmarker;
         setIsLandmarkerLoaded(true);
@@ -507,6 +588,16 @@ const ExaminerMarking = () => {
         }
 
         const runVerificationCheck = () => {
+          if (cancelled) return;
+
+          const activeTrack = stream?.getVideoTracks?.()[0];
+          if (!stream?.active || !activeTrack || activeTrack.readyState !== 'live' || !activeTrack.enabled || activeTrack.muted) {
+            setCameraStatus('error');
+            setFaceVerified(false);
+            setProctorWarning('No Camera');
+            return;
+          }
+
           if (!videoRef.current || !landmarkerRef.current) {
             return;
           }
@@ -522,7 +613,6 @@ const ExaminerMarking = () => {
             const ctx = tempCanvas.getContext("2d");
             if (!ctx) return;
 
-            // Draw current video frame directly to canvas in standard orientation to match registered profile photo
             ctx.drawImage(video, 0, 0, tempCanvas.width, tempCanvas.height);
 
             const results = landmarkerRef.current.detect(tempCanvas);
@@ -545,17 +635,13 @@ const ExaminerMarking = () => {
             }
 
             if (currentCheckWarning !== "") {
-              consecutiveMismatchesRef.current = (consecutiveMismatchesRef.current || 0) + 1;
-              if (consecutiveMismatchesRef.current >= 3) {
-                setProctorWarning((prevWarning) => {
-                  if (prevWarning !== currentCheckWarning) {
-                    return currentCheckWarning;
-                  }
-                  return prevWarning;
-                });
-              }
+              setFaceVerified(false);
+              setProctorWarning((prevWarning) => (
+                prevWarning !== currentCheckWarning ? currentCheckWarning : prevWarning
+              ));
             } else {
               consecutiveMismatchesRef.current = 0;
+              setFaceVerified(true);
               setProctorWarning("");
             }
           } catch (err) {
@@ -563,11 +649,8 @@ const ExaminerMarking = () => {
           }
         };
 
-        // Trigger initial fast check after 4 seconds
-        setTimeout(runVerificationCheck, 4000);
-
-        // Run matching every 5 seconds
-        intervalId = setInterval(runVerificationCheck, 5000);
+        initialTimeoutId = setTimeout(runVerificationCheck, 600);
+        intervalId = setInterval(runVerificationCheck, 1500);
       } catch (err) {
         console.error("OSM Proctoring Setup failed:", err);
       }
@@ -576,6 +659,8 @@ const ExaminerMarking = () => {
     setupProctoring();
 
     return () => {
+      cancelled = true;
+      if (initialTimeoutId) clearTimeout(initialTimeoutId);
       if (intervalId) clearInterval(intervalId);
       if (localLandmarker) {
         try {
@@ -583,7 +668,7 @@ const ExaminerMarking = () => {
         } catch (e) {}
       }
     };
-  }, [loading, stream]); 
+  }, [loading, requiresFaceDetection, stream]); 
   // Load script details and verify access on mount / scriptId change
   useEffect(() => {
     if (!scriptId) {
@@ -612,6 +697,7 @@ const ExaminerMarking = () => {
           if (scriptData.subjectName) setSubject(scriptData.subjectName);
           if (scriptData.questionPaperPdfUrl) setRawQpPdfUrl(scriptData.questionPaperPdfUrl);
           if (scriptData.cleanPdfUrl) setCleanPdfUrl(scriptData.cleanPdfUrl);
+          setIsFaceDetectionEnabled(Boolean(scriptData.isFaceDetectionEnabled));
         }
       } catch (err) {
         console.error("Failed to load script details:", err);
@@ -1583,9 +1669,9 @@ const ExaminerMarking = () => {
     setTimeout(() => setSaveStatus(null), 3500);
   };
 
-  // Auto-save draft marks (only for active examiner in editable mode)
+  // Auto-save draft marks (only for active examiner in editable mode and verified proctoring)
   useEffect(() => {
-    if (!loading && !isEffectiveReadOnly && !isAdmin && !isCoordinator && Object.keys(questionMarks).length > 0) {
+    if (!loading && !isEffectiveReadOnly && !isFaceDetectionBlocked && !isAdmin && !isCoordinator && Object.keys(questionMarks).length > 0) {
       const timer = setTimeout(async () => {
         try {
           await markingService.saveDraftMarks(scriptId, examinerId, questionMarks);
@@ -1596,15 +1682,15 @@ const ExaminerMarking = () => {
 
       return () => clearTimeout(timer);
     }
-  }, [questionMarks, loading, submitted, scriptId, examinerId, isEffectiveReadOnly, isAdmin, isCoordinator]);
+  }, [questionMarks, loading, submitted, scriptId, examinerId, isEffectiveReadOnly, isFaceDetectionBlocked, isAdmin, isCoordinator]);
 
   const handleSaveMarks = async () => {
     if (isEffectiveReadOnly || isAdmin || isCoordinator) {
       showStatus("warning", "You are in read-only mode and cannot save marks.");
       return;
     }
-    if (remainingSeconds > 0) {
-      showStatus("warning", `Save is disabled. You must spend at least ${timePerCopyMinutes} minutes evaluating this copy (${formatCountdown(remainingSeconds)} remaining).`);
+    if (isFaceDetectionBlocked) {
+      showStatus("warning", "Camera and face verification must be active to save draft marks.");
       return;
     }
     if (!markingId) {
@@ -1625,7 +1711,7 @@ const ExaminerMarking = () => {
       
       const payload = buildQuestionMarksPayload();
       await markingService.saveQuestionMarks(markingId, payload);
-      showStatus("success", "Draft saved — marks & evaluated PDF stored successfully.");
+      showStatus("success", "Draft saved — marks & evaluated PDF stored with draft status.");
     } catch (err) {
       showStatus("error", "Error saving marks: " + (err?.message || err));
     } finally {
@@ -1638,8 +1724,12 @@ const ExaminerMarking = () => {
       showStatus("warning", "You are in read-only mode and cannot submit marks.");
       return;
     }
+    if (isFaceDetectionBlocked) {
+      showStatus("warning", "Camera and face verification must be active to submit marks.");
+      return;
+    }
     if (remainingSeconds > 0) {
-      showStatus("warning", `Submit is disabled. You must spend at least ${timePerCopyMinutes} minutes evaluating this copy (${formatCountdown(remainingSeconds)} remaining).`);
+      showStatus("warning", "Submission is locked until the minimum evaluation time completes. You can save your progress as a draft in the meantime.");
       return;
     }
     const totalPages = annotatorRef.current?.getTotalPages ? annotatorRef.current.getTotalPages() : 0;
@@ -1833,8 +1923,12 @@ const ExaminerMarking = () => {
   // Build tooltip reason — show the most blocking reason first
   const submitDisabledReason = isMarkingSubmitted
     ? 'This script has been submitted and is locked'
+    : isFaceDetectionBlocked
+    ? (cameraStatus === 'error' || proctorWarning === 'No Camera'
+        ? 'No camera detected. Connect or enable camera to view, annotate, save, or submit.'
+        : 'No face detected. Ensure your face is clearly visible to the camera.')
     : remainingSeconds > 0
-    ? `Required evaluation time of ${timePerCopyMinutes} minutes is active. Save and Submit are locked for ${formatCountdown(remainingSeconds)}.`
+    ? 'Minimum evaluation time has not completed yet. You can save as draft in the meantime.'
     : !allSectionsSatisfied
     ? `Section requirements pending before submitting: ${pendingSectionRequirements.join('; ')}`
     : !allPagesAnnotated
@@ -1845,7 +1939,7 @@ const ExaminerMarking = () => {
     ? 'This submission is read-only'
     : '';
 
-  const isSubmitDisabled = isMarkingSubmitted || isEffectiveReadOnly || saving || !allPagesAnnotated || !allSectionsSatisfied || remainingSeconds > 0;
+  const isSubmitDisabled = isMarkingSubmitted || isEffectiveReadOnly || isFaceDetectionBlocked || saving || !allPagesAnnotated || !allSectionsSatisfied || remainingSeconds > 0;
 
 
   if (loading) {
@@ -1902,57 +1996,85 @@ const ExaminerMarking = () => {
         </div>
       )}
 
-      <ProctorWarningBanner proctorWarning={proctorWarning} />
+      <ProctorWarningBanner proctorWarning={requiresFaceDetection ? proctorWarning : ""} />
 
       <main className="flex-1 p-3 flex flex-row gap-3 overflow-hidden relative">
-        <QuestionPaperViewer
-          effectiveQpPdfUrl={effectiveQpPdfUrl}
-          isQpCollapsed={isQpCollapsed}
-          qpWidth={qpWidth}
-          qpDragRef={qpDragRef}
-          onCollapse={() => setIsQpCollapsed(true)}
-          onDragStart={handleQpDragStart}
-        />
+        {isFaceDetectionBlocked && (
+          <div className="absolute inset-0 z-30 bg-gray-900/95 backdrop-blur-sm flex flex-col items-center justify-center p-6 text-center select-none">
+            <div className="w-16 h-16 rounded-2xl bg-red-500/15 border border-red-500/40 flex items-center justify-center text-red-400 mb-4 shadow-lg">
+              <AlertCircle size={34} />
+            </div>
+            <h2 className="text-xl font-black text-white uppercase tracking-wider mb-2">
+              {cameraStatus === 'error' || proctorWarning === 'No Camera'
+                ? 'Camera Not Detected'
+                : proctorWarning === 'Multiple Faces'
+                ? 'Multiple Faces Detected'
+                : proctorWarning === 'Mismatch'
+                ? 'Identity Verification Failed'
+                : 'Face Verification Required'}
+            </h2>
+            <p className="text-sm text-gray-300 max-w-md font-medium leading-relaxed">
+              {cameraStatus === 'error' || proctorWarning === 'No Camera'
+                ? 'Face detection is enabled for this university. No camera was detected or permission was denied. Connect and enable your camera to view scripts, annotate, save, or submit.'
+                : proctorWarning === 'Multiple Faces'
+                ? 'Only the assigned examiner may appear in the camera frame while viewing or evaluating scripts.'
+                : proctorWarning === 'Mismatch'
+                ? 'The face detected on the camera does not match the registered examiner profile.'
+                : 'Face detection is enabled for this university. Please ensure your face is clearly visible to the camera to view scripts, annotate, save, or submit.'}
+            </p>
+          </div>
+        )}
 
-        <section className="flex-1 relative bg-white rounded-lg shadow-md border border-gray-200 overflow-hidden flex flex-col min-w-0 transition-all">
-          <PDFAnnotator 
-            ref={annotatorRef}
-            examinerId={examinerId}
-            onAnnotationsChange={handleAnnotationsChange}
-            currentQuestion={selectedQuestion ? findQuestionById(selectedQuestion) : null}
-            currentQuestionId={selectedQuestion ? (() => {
-              const q = findQuestionById(selectedQuestion);
-              return q?.part ? `${q.questionNo}${q.part}` : q?.questionNo;
-            })() : null}
-            maxMarks={selectedQuestion ? findQuestionById(selectedQuestion)?.marks : 0}
-            onNextQuestion={handleNextQuestion}
-            onSelectQuestion={(q) => setSelectedQuestion(q?.questionId)}
-            sections={sections}
-            pdfUrl={pdfUrl}
-            scriptId={scriptId}
-            readOnly={isEffectiveReadOnly}
-            showAnnotationTools={!isMarkingSubmitted}
-            canAttemptQuestion={canAttemptQuestion}
-            getQuestionBlockedReason={getQuestionBlockedReason}
-            questionMarks={questionMarks}
-            onSetQuestionSkipped={handleSetQuestionSkipped}
-            onToggleQp={() => {
-              if (!effectiveQpPdfUrl) {
-                message.info("Question paper PDF is not available for this paper.");
-                return;
-              }
-              setIsQpCollapsed(!isQpCollapsed);
-            }}
-            isQpOpen={!isQpCollapsed && !!effectiveQpPdfUrl}
+        <div className={`flex-1 flex flex-row gap-3 overflow-hidden min-w-0 ${isFaceDetectionBlocked ? 'invisible pointer-events-none select-none' : ''}`}>
+          <QuestionPaperViewer
+            effectiveQpPdfUrl={effectiveQpPdfUrl}
+            isQpCollapsed={isQpCollapsed}
+            qpWidth={qpWidth}
+            qpDragRef={qpDragRef}
+            onCollapse={() => setIsQpCollapsed(true)}
+            onDragStart={handleQpDragStart}
           />
-        </section>
+
+          <section className="flex-1 relative bg-white rounded-lg shadow-md border border-gray-200 overflow-hidden flex flex-col min-w-0 transition-all">
+            <PDFAnnotator 
+              ref={annotatorRef}
+              examinerId={examinerId}
+              onAnnotationsChange={handleAnnotationsChange}
+              currentQuestion={selectedQuestion ? findQuestionById(selectedQuestion) : null}
+              currentQuestionId={selectedQuestion ? (() => {
+                const q = findQuestionById(selectedQuestion);
+                return q?.part ? `${q.questionNo}${q.part}` : q?.questionNo;
+              })() : null}
+              maxMarks={selectedQuestion ? findQuestionById(selectedQuestion)?.marks : 0}
+              onNextQuestion={handleNextQuestion}
+              onSelectQuestion={(q) => setSelectedQuestion(q?.questionId)}
+              sections={sections}
+              pdfUrl={pdfUrl}
+              scriptId={scriptId}
+              readOnly={isEffectiveReadOnly || isFaceDetectionBlocked}
+              showAnnotationTools={!isMarkingSubmitted && !isFaceDetectionBlocked}
+              canAttemptQuestion={canAttemptQuestion}
+              getQuestionBlockedReason={getQuestionBlockedReason}
+              questionMarks={questionMarks}
+              onSetQuestionSkipped={handleSetQuestionSkipped}
+              onToggleQp={() => {
+                if (!effectiveQpPdfUrl) {
+                  message.info("Question paper PDF is not available for this paper.");
+                  return;
+                }
+                setIsQpCollapsed(!isQpCollapsed);
+              }}
+              isQpOpen={!isQpCollapsed && !!effectiveQpPdfUrl}
+            />
+          </section>
+        </div>
 
         <aside className="w-56 shrink-0 flex flex-col gap-2.5 max-h-full self-start overflow-hidden">
           <MarkingActions
             isMarkingSubmitted={isMarkingSubmitted}
             isEffectiveReadOnly={isEffectiveReadOnly}
-            remainingSeconds={remainingSeconds}
-            timePerCopyMinutes={timePerCopyMinutes}
+            isFaceDetectionBlocked={isFaceDetectionBlocked}
+            saving={saving}
             onSaveMarks={handleSaveMarks}
           />
 
@@ -1961,11 +2083,12 @@ const ExaminerMarking = () => {
             expandedSections={expandedSections}
             questionMarks={questionMarks}
             selectedQuestion={selectedQuestion}
-            isEffectiveReadOnly={isEffectiveReadOnly}
+            isEffectiveReadOnly={isEffectiveReadOnly || isFaceDetectionBlocked}
             getSectionMarks={getSectionMarks}
             getConflictingGroupQuestion={getConflictingGroupQuestion}
             onToggleSection={toggleSection}
             onSelectQuestion={(q) => {
+              if (isFaceDetectionBlocked) return;
               setSelectedQuestion(q.questionId);
               if (isEffectiveReadOnly) {
                 annotatorRef.current?.navigateToQuestionPage?.(q);
@@ -1980,7 +2103,10 @@ const ExaminerMarking = () => {
 
           <RemarksSection
             remarks={remarks}
-            onOpenRemarksModal={() => setShowRemarksModal(true)}
+            onOpenRemarksModal={() => {
+              if (isFaceDetectionBlocked) return;
+              setShowRemarksModal(true);
+            }}
           />
         </aside>
       </main>
@@ -2010,7 +2136,9 @@ const ExaminerMarking = () => {
         </div>
       )}
 
-      <LiveCameraPip videoRef={videoRef} proctorWarning={proctorWarning} />
+      {requiresFaceDetection && (
+        <LiveCameraPip videoRef={videoRef} proctorWarning={proctorWarning} />
+      )}
 
       <GroupSwitchModal
         modalData={groupSwitchModal}

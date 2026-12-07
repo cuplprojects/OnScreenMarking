@@ -260,6 +260,19 @@ using (var scope = app.Services.CreateScope())
             cmd.ExecuteNonQuery();
         }
 
+        cmd.CommandText = @"
+            SELECT COUNT(*)
+            FROM INFORMATION_SCHEMA.COLUMNS
+            WHERE TABLE_SCHEMA = DATABASE()
+              AND TABLE_NAME = 'Universities'
+              AND COLUMN_NAME = 'IsFaceDetectionEnabled';";
+        var faceColCount = Convert.ToInt32(cmd.ExecuteScalar());
+        if (faceColCount == 0)
+        {
+            cmd.CommandText = "ALTER TABLE `Universities` ADD COLUMN `IsFaceDetectionEnabled` tinyint(1) NOT NULL DEFAULT 0;";
+            cmd.ExecuteNonQuery();
+        }
+
         var logger = scope.ServiceProvider.GetService<ILogger<Program>>();
 
         // Drop obsolete Subject/Paper unique indexes so only SubCode and PaperCode are uniquely enforced

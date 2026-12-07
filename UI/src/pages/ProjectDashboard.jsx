@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { useSearchParams, Link } from 'react-router-dom';
+import { useSearchParams, Link, useNavigate } from 'react-router-dom';
 import { 
   ArrowLeft, 
   Layers, 
@@ -42,6 +42,7 @@ const getInitialsAvatar = (name) => {
 
 export default function ProjectDashboard() {
   const [searchParams] = useSearchParams();
+  const navigate = useNavigate();
   const encryptedProjectId = searchParams.get('projectId');
   const projectId = encryptedProjectId ? decryptId(encryptedProjectId) : null;
   
@@ -796,9 +797,11 @@ export default function ProjectDashboard() {
                                       <button
                                         onClick={(e) => {
                                           e.preventDefault();
-                                          window.location.href = userType === 'admin' 
-                                            ? `/admin/papers?projectId=${encryptedProjectId}&action=assign&paperId=${encryptId(paper.paperId)}`
-                                            : `/papers?projectId=${encryptedProjectId}&action=assign&paperId=${encryptId(paper.paperId)}`;
+                                          navigate(
+                                            userType === 'admin'
+                                              ? `/admin/papers?projectId=${encryptedProjectId}&action=assign&paperId=${encryptId(paper.paperId)}`
+                                              : `/papers?projectId=${encryptedProjectId}&action=assign&paperId=${encryptId(paper.paperId)}`
+                                          );
                                         }}
                                         
                                         className="p-1.5 text-orange-700 bg-orange-50 hover:bg-orange-100 border border-orange-200/80 rounded-lg transition-all block shadow-2xs cursor-pointer"
