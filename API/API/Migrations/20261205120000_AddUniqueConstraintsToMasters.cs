@@ -55,17 +55,6 @@ namespace API.Migrations
                 .OldAnnotation("MySql:CharSet", "utf8mb4");
 
             migrationBuilder.AlterColumn<string>(
-                name: "SubName",
-                table: "Subjects",
-                type: "varchar(255)",
-                maxLength: 255,
-                nullable: false,
-                oldClrType: typeof(string),
-                oldType: "longtext")
-                .Annotation("MySql:CharSet", "utf8mb4")
-                .OldAnnotation("MySql:CharSet", "utf8mb4");
-
-            migrationBuilder.AlterColumn<string>(
                 name: "SubCode",
                 table: "Subjects",
                 type: "varchar(255)",
@@ -99,7 +88,7 @@ namespace API.Migrations
                 .OldAnnotation("MySql:CharSet", "utf8mb4");
 
             migrationBuilder.AlterColumn<string>(
-                name: "PaperName",
+                name: "PaperCode",
                 table: "Papers",
                 type: "varchar(255)",
                 maxLength: 255,
@@ -134,12 +123,6 @@ namespace API.Migrations
                 unique: true);
 
             migrationBuilder.CreateIndex(
-                name: "IX_Subjects_SubName",
-                table: "Subjects",
-                column: "SubName",
-                unique: true);
-
-            migrationBuilder.CreateIndex(
                 name: "IX_Subjects_SubCode",
                 table: "Subjects",
                 column: "SubCode",
@@ -158,9 +141,9 @@ namespace API.Migrations
                 unique: true);
 
             migrationBuilder.CreateIndex(
-                name: "IX_Papers_PaperName_UniversityId",
+                name: "IX_Papers_PaperCode",
                 table: "Papers",
-                columns: new[] { "PaperName", "UniversityId" },
+                column: "PaperCode",
                 unique: true);
 
             migrationBuilder.CreateIndex(
@@ -177,11 +160,10 @@ namespace API.Migrations
             migrationBuilder.DropIndex(name: "IX_Colleges_CollegeName", table: "Colleges");
             migrationBuilder.DropIndex(name: "IX_Colleges_CollegeCode", table: "Colleges");
             migrationBuilder.DropIndex(name: "IX_Courses_UniversityId_Name", table: "Courses");
-            migrationBuilder.DropIndex(name: "IX_Subjects_SubName", table: "Subjects");
             migrationBuilder.DropIndex(name: "IX_Subjects_SubCode", table: "Subjects");
             migrationBuilder.DropIndex(name: "IX_Sessions_SessionName", table: "Sessions");
             migrationBuilder.DropIndex(name: "IX_Projects_UniversityId_ProjectName", table: "Projects");
-            migrationBuilder.DropIndex(name: "IX_Papers_PaperName_UniversityId", table: "Papers");
+            migrationBuilder.DropIndex(name: "IX_Papers_PaperCode", table: "Papers");
             migrationBuilder.DropIndex(name: "IX_questiontypes_Questiontype", table: "questiontypes");
         }
     }

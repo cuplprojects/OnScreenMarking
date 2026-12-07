@@ -262,8 +262,14 @@ using (var scope = app.Services.CreateScope())
 
         var logger = scope.ServiceProvider.GetService<ILogger<Program>>();
 
-        // Migrate legacy university-scoped Subject indexes to global unique indexes on SubName and SubCode
-        foreach (var oldSubjectIdx in new[] { "IX_Subjects_UniversityId_SubName", "IX_Subjects_UniversityId_SubCode" })
+        // Drop obsolete Subject/Paper unique indexes so only SubCode and PaperCode are uniquely enforced
+        foreach (var (oldTable, oldIdx) in new[]
+        {
+            ("Subjects", "IX_Subjects_UniversityId_SubName"),
+            ("Subjects", "IX_Subjects_UniversityId_SubCode"),
+            ("Subjects", "IX_Subjects_SubName"),
+            ("Papers", "IX_Papers_PaperName_UniversityId"),
+        })
         {
             try
             {
@@ -271,21 +277,21 @@ using (var scope = app.Services.CreateScope())
                     SELECT COUNT(*)
                     FROM INFORMATION_SCHEMA.STATISTICS
                     WHERE TABLE_SCHEMA = DATABASE()
-                      AND TABLE_NAME = 'Subjects'
-                      AND INDEX_NAME = '{oldSubjectIdx}';";
+                      AND TABLE_NAME = '{oldTable}'
+                      AND INDEX_NAME = '{oldIdx}';";
                 if (Convert.ToInt32(cmd.ExecuteScalar()) > 0)
                 {
-                    cmd.CommandText = $"DROP INDEX `{oldSubjectIdx}` ON `Subjects`;";
+                    cmd.CommandText = $"DROP INDEX `{oldIdx}` ON `{oldTable}`;";
                     cmd.ExecuteNonQuery();
                 }
             }
             catch (Exception dropEx)
             {
-                logger?.LogWarning(dropEx, "Could not drop legacy subject index {IndexName}", oldSubjectIdx);
+                logger?.LogWarning(dropEx, "Could not drop legacy index {IndexName} on {Table}", oldIdx, oldTable);
             }
         }
 
-        // Ensure varchar(255) + UNIQUE indexes on all Master name/code columns
+        // Ensure varchar(255) + UNIQUE indexes on Master unique columns
         var uniqueSpecs = new (string Table, string[] VarcharCols, string IndexName, string IndexCols)[]
         {
             ("Universities",   new[] { "UniversityName" }, "IX_Universities_UniversityName", "`UniversityName`"),
@@ -293,11 +299,10 @@ using (var scope = app.Services.CreateScope())
             ("Colleges",       new[] { "CollegeCode" },    "IX_Colleges_CollegeCode",        "`CollegeCode`"),
             ("Departments",    new[] { "Name" },           "IX_Departments_UniversityId_Name", "`UniversityId`, `Name`"),
             ("Courses",        new[] { "Name" },           "IX_Courses_UniversityId_Name",   "`UniversityId`, `Name`"),
-            ("Subjects",       new[] { "SubName" },        "IX_Subjects_SubName",            "`SubName`"),
             ("Subjects",       new[] { "SubCode" },        "IX_Subjects_SubCode",            "`SubCode`"),
             ("Sessions",       new[] { "SessionName" },    "IX_Sessions_SessionName",        "`SessionName`"),
             ("Projects",       new[] { "ProjectName" },    "IX_Projects_UniversityId_ProjectName", "`UniversityId`, `ProjectName`"),
-            ("Papers",         new[] { "PaperName" },      "IX_Papers_PaperName_UniversityId", "`PaperName`, `UniversityId`"),
+            ("Papers",         new[] { "PaperCode" },      "IX_Papers_PaperCode",            "`PaperCode`"),
             ("questiontypes",  new[] { "Questiontype" },   "IX_questiontypes_Questiontype",  "`Questiontype`"),
         };
         foreach (var spec in uniqueSpecs)
@@ -338,6 +343,36 @@ using (var scope = app.Services.CreateScope())
             {
                 logger?.LogWarning(idxEx, "Could not enforce unique index {IndexName} on {Table} (check for legacy duplicate rows).", spec.IndexName, spec.Table);
             }
+        }
+
+        // Drop composite IX_Papers_PaperCode_UniversityId once global IX_Papers_PaperCode is in place
+        try
+        {
+            cmd.CommandText = @"
+                SELECT COUNT(*)
+                FROM INFORMATION_SCHEMA.STATISTICS
+                WHERE TABLE_SCHEMA = DATABASE()
+                  AND TABLE_NAME = 'Papers'
+                  AND INDEX_NAME = 'IX_Papers_PaperCode'
+                  AND NON_UNIQUE = 0;";
+            if (Convert.ToInt32(cmd.ExecuteScalar()) > 0)
+            {
+                cmd.CommandText = @"
+                    SELECT COUNT(*)
+                    FROM INFORMATION_SCHEMA.STATISTICS
+                    WHERE TABLE_SCHEMA = DATABASE()
+                      AND TABLE_NAME = 'Papers'
+                      AND INDEX_NAME = 'IX_Papers_PaperCode_UniversityId';";
+                if (Convert.ToInt32(cmd.ExecuteScalar()) > 0)
+                {
+                    cmd.CommandText = "DROP INDEX `IX_Papers_PaperCode_UniversityId` ON `Papers`;";
+                    cmd.ExecuteNonQuery();
+                }
+            }
+        }
+        catch (Exception dropEx)
+        {
+            logger?.LogWarning(dropEx, "Could not drop legacy composite paper code index.");
         }
 
         // Ensure at most one session is active if legacy data had multiple active sessions
