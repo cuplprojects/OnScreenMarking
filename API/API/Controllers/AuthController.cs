@@ -376,7 +376,7 @@ namespace API.Controllers
                         return Unauthorized(new AuthResponse
                         {
                             Success = false,
-                            Message = $"Invalid credentials. You have {remaining} attempt(s) remaining before temporary lockout."
+                            Message = $"Email or password incorrect. You have {remaining} attempt(s) remaining before temporary lockout."
                         });
                     }
                 }

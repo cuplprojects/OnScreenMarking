@@ -30,7 +30,16 @@ const Login = () => {
         navigate('/', { replace: true });
       }
     } catch (err) {
-      setError(err.message || 'Connection error. Please check if the API is running.');
+      const rawMsg = err?.message || '';
+      if (err?.status === 401 || /invalid credentials|session expired|unauthorized/i.test(rawMsg)) {
+        setError(
+          /attempt\(s\)/i.test(rawMsg)
+            ? rawMsg.replace(/^Invalid credentials\.?/i, 'Email or password incorrect.')
+            : 'Email or password incorrect.'
+        );
+      } else {
+        setError(rawMsg || 'Connection error. Please check if the API is running.');
+      }
       console.error('Login error:', err);
     } finally {
       setLoading(false);
