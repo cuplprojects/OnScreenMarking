@@ -252,9 +252,6 @@ namespace API.Data
             modelBuilder.Entity<Subject>()
                 .HasKey(s => s.SubjectId);
             modelBuilder.Entity<Subject>()
-                .HasIndex(s => s.SubName)
-                .IsUnique();
-            modelBuilder.Entity<Subject>()
                 .HasIndex(s => s.SubCode)
                 .IsUnique();
             modelBuilder.Entity<DepartmentSubject>()
@@ -283,10 +280,7 @@ namespace API.Data
             modelBuilder.Entity<Paper>()
                 .HasKey(p => p.PaperId);
             modelBuilder.Entity<Paper>()
-                .HasIndex(p => new { p.PaperCode, p.UniversityId })
-                .IsUnique();
-            modelBuilder.Entity<Paper>()
-                .HasIndex(p => new { p.PaperName, p.UniversityId })
+                .HasIndex(p => p.PaperCode)
                 .IsUnique();
             modelBuilder.Entity<Paper>()
                 .HasMany(p => p.ProjectPapers)

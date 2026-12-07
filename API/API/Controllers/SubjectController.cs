@@ -396,17 +396,6 @@ namespace API.Controllers
                     }
                 }
 
-                var duplicateName = await _context.Subjects.AnyAsync(s =>
-                    s.SubName.ToLower() == trimmedName.ToLower());
-                if (duplicateName)
-                {
-                    return BadRequest(new
-                    {
-                        success = false,
-                        message = $"Subject name '{trimmedName}' already exists"
-                    });
-                }
-
                 var duplicateCode = await _context.Subjects.AnyAsync(s =>
                     s.SubCode.ToLower() == trimmedCode.ToLower());
                 if (duplicateCode)
@@ -479,7 +468,7 @@ namespace API.Controllers
                 return BadRequest(new
                 {
                     success = false,
-                    message = "Subject name or subject code already exists."
+                    message = "Subject code already exists."
                 });
             }
             catch (Exception ex)
@@ -515,9 +504,6 @@ namespace API.Controllers
                 var trimmedName = subjectDto.SubjectName.Trim();
                 var trimmedCode = subjectDto.SubjectCode.Trim();
 
-                if (await _context.Subjects.AnyAsync(s => s.SubjectId != id && s.SubName.ToLower() == trimmedName.ToLower()))
-                    return BadRequest(new { success = false, message = $"Subject name '{trimmedName}' already exists" });
-
                 if (await _context.Subjects.AnyAsync(s => s.SubjectId != id && s.SubCode.ToLower() == trimmedCode.ToLower()))
                     return BadRequest(new { success = false, message = $"Subject code '{trimmedCode}' already exists" });
 
@@ -548,7 +534,7 @@ namespace API.Controllers
             }
             catch (DbUpdateException)
             {
-                return BadRequest(new { success = false, message = "Subject name or subject code already exists." });
+                return BadRequest(new { success = false, message = "Subject code already exists." });
             }
             catch (Exception ex)
             {
@@ -567,18 +553,17 @@ namespace API.Controllers
 
                 int universityId = dto.UniversityId ?? 0;
 
-                // Subject name and subject code must be unique across the entire database
-                var existing = await _context.Subjects
-                    .Select(s => new { s.SubName, s.SubCode })
-                    .ToListAsync();
-                var existingNames = existing.Select(s => s.SubName.Trim().ToLower()).ToHashSet();
-                var existingCodes = existing.Select(s => s.SubCode.Trim().ToLower()).ToHashSet();
+                // Subject code must be unique across the entire database
+                var existingCodes = (await _context.Subjects
+                    .Select(s => s.SubCode)
+                    .ToListAsync())
+                    .Select(c => c.Trim().ToLower())
+                    .ToHashSet();
 
                 var departments = universityId > 0
                     ? await _context.Departments.Where(d => d.UniversityId == universityId).ToListAsync()
                     : new List<Department>();
 
-                var batchNames = new HashSet<string>();
                 var batchCodes = new HashSet<string>();
                 var pending = new List<(Subject Subject, int? DeptId)>();
                 var errors = new List<string>();
@@ -595,13 +580,7 @@ namespace API.Controllers
                         continue;
                     }
 
-                    var nameKey = name.ToLower();
                     var codeKey = code.ToLower();
-                    if (existingNames.Contains(nameKey) || batchNames.Contains(nameKey))
-                    {
-                        errors.Add($"Row {rowNo}: Subject name '{name}' already exists.");
-                        continue;
-                    }
                     if (existingCodes.Contains(codeKey) || batchCodes.Contains(codeKey))
                     {
                         errors.Add($"Row {rowNo}: Subject code '{code}' already exists.");
@@ -615,7 +594,6 @@ namespace API.Controllers
                         if (matched != null) deptId = matched.DepartmentId;
                     }
 
-                    batchNames.Add(nameKey);
                     batchCodes.Add(codeKey);
                     var subject = new Subject
                     {
@@ -655,6 +633,10 @@ namespace API.Controllers
                     errors,
                     message = $"Imported {pending.Count} subjects. Failed rows: {errors.Count}"
                 });
+            }
+            catch (DbUpdateException)
+            {
+                return BadRequest(new { success = false, message = "One or more subject codes already exist." });
             }
             catch (Exception ex)
             {

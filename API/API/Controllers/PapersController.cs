@@ -840,25 +840,14 @@ namespace API.Controllers
                 var trimmedCode = paperDto.PaperCode.Trim();
                 var trimmedName = paperDto.PaperName.Trim();
 
-                // Check duplicate paper code
+                // Check duplicate paper code globally
                 if (await _context.Papers
-                    .AnyAsync(p => p.UniversityId == resolvedUniversityId && p.PaperCode.ToLower() == trimmedCode.ToLower()))
+                    .AnyAsync(p => p.PaperCode.ToLower() == trimmedCode.ToLower()))
                 {
                     return BadRequest(new
                     {
                         success = false,
                         message = $"Paper code '{trimmedCode}' already exists"
-                    });
-                }
-
-                // Check duplicate paper name
-                if (await _context.Papers
-                    .AnyAsync(p => p.UniversityId == resolvedUniversityId && p.PaperName.ToLower() == trimmedName.ToLower()))
-                {
-                    return BadRequest(new
-                    {
-                        success = false,
-                        message = $"Paper name '{trimmedName}' already exists"
                     });
                 }
 
@@ -949,6 +938,14 @@ namespace API.Controllers
                     nameof(GetPaper),
                     new { id = paper.PaperId },
                     paperDto);
+            }
+            catch (DbUpdateException)
+            {
+                return BadRequest(new
+                {
+                    success = false,
+                    message = "Paper code already exists."
+                });
             }
             catch (Exception ex)
             {
@@ -1261,20 +1258,12 @@ namespace API.Controllers
                     return BadRequest(new { success = false, message = "Paper name is required" });
                 }
 
-                int? targetUniId = (paperDto.UniversityId.HasValue && paperDto.UniversityId.Value > 0)
-                    ? paperDto.UniversityId.Value
-                    : paper.UniversityId;
-
                 var trimmedName = paperDto.PaperName.Trim();
-                if (await _context.Papers.AnyAsync(p => p.PaperId != id && p.UniversityId == targetUniId && p.PaperName.ToLower() == trimmedName.ToLower()))
-                {
-                    return BadRequest(new { success = false, message = $"Paper name '{trimmedName}' already exists" });
-                }
 
                 if (!string.IsNullOrWhiteSpace(paperDto.PaperCode))
                 {
                     var trimmedCode = paperDto.PaperCode.Trim();
-                    if (await _context.Papers.AnyAsync(p => p.PaperId != id && p.UniversityId == targetUniId && p.PaperCode.ToLower() == trimmedCode.ToLower()))
+                    if (await _context.Papers.AnyAsync(p => p.PaperId != id && p.PaperCode.ToLower() == trimmedCode.ToLower()))
                     {
                         return BadRequest(new { success = false, message = $"Paper code '{trimmedCode}' already exists" });
                     }
@@ -1403,6 +1392,10 @@ namespace API.Controllers
                 }
 
                 return Ok(new { success = true, message = "Paper updated successfully" });
+            }
+            catch (DbUpdateException)
+            {
+                return BadRequest(new { success = false, message = "Paper code already exists." });
             }
             catch (Exception ex)
             {
@@ -1847,21 +1840,20 @@ namespace API.Controllers
                     return BadRequest(new { success = false, message = "No rows found in uploaded file." });
 
                 int universityId = dto.UniversityId.Value;
-                var existingPapers = await _context.Papers
-                    .Where(p => p.UniversityId == universityId)
-                    .Select(p => new { p.PaperCode, p.PaperName })
-                    .ToListAsync();
-                var existingCodes = existingPapers.Select(p => p.PaperCode.Trim().ToLower()).ToHashSet();
-                var existingNames = existingPapers.Select(p => p.PaperName.Trim().ToLower()).ToHashSet();
+                // PaperCode must be unique globally across the database
+                var existingCodes = (await _context.Papers
+                    .Select(p => p.PaperCode)
+                    .ToListAsync())
+                    .Select(c => c.Trim().ToLower())
+                    .ToHashSet();
 
                 var subjects = await _context.Subjects
-                    .Where(s => s.UniversityId == universityId)
+                    .Where(s => s.UniversityId == universityId || s.DepartmentSubjects.Any(ds => ds.Department.UniversityId == universityId))
                     .ToListAsync();
 
                 var sectionMasters = await _context.SectionMasters.ToListAsync();
 
                 var batchCodes = new HashSet<string>();
-                var batchNames = new HashSet<string>();
                 var pending = new List<(Paper Paper, List<int> SubjectIds, int? BatchId)>();
                 var errors = new List<string>();
 
@@ -1886,15 +1878,9 @@ namespace API.Controllers
                     }
 
                     var codeKey = code.ToLower();
-                    var nameKey = name.ToLower();
                     if (existingCodes.Contains(codeKey) || batchCodes.Contains(codeKey))
                     {
                         errors.Add($"Row {rowNo}: PaperCode '{code}' already exists.");
-                        continue;
-                    }
-                    if (existingNames.Contains(nameKey) || batchNames.Contains(nameKey))
-                    {
-                        errors.Add($"Row {rowNo}: PaperName '{name}' already exists.");
                         continue;
                     }
 
@@ -1944,7 +1930,6 @@ namespace API.Controllers
                     }
 
                     batchCodes.Add(codeKey);
-                    batchNames.Add(nameKey);
                     var paper = new Paper
                     {
                         PaperCode = code,
@@ -1997,6 +1982,10 @@ namespace API.Controllers
                     errors,
                     message = $"Imported {pending.Count} papers. Failed rows: {errors.Count}"
                 });
+            }
+            catch (DbUpdateException)
+            {
+                return BadRequest(new { success = false, message = "One or more paper codes already exist." });
             }
             catch (Exception ex)
             {
