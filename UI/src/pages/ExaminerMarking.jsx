@@ -946,13 +946,21 @@ const ExaminerMarking = () => {
       const resolvedMaxMarks = data?.totalPaperMarks || paperInfoObj?.maxMarks || rawSections[0]?.totalPaperMarks;
 
       if (rawSections && rawSections.length > 0) {
-        const normalizedData = rawSections.map(section => ({
-          ...section,
-          questions: (section.questions || []).map(q => ({
-            ...q,
-            sectionId: section.id // ensure sectionId links back to the section
-          }))
-        }));
+        const normalizedData = rawSections.map(section => {
+          const qs = section.questions || [];
+          const qCount = qs.length > 0 ? qs.length : (Number(section.totalQuestions) || 0);
+          const secTotal = Number(section.totalMarks) || 0;
+          const fallbackQMarks = (secTotal > 0 && qCount > 0) ? parseFloat((secTotal / qCount).toFixed(2)) : 0;
+
+          return {
+            ...section,
+            questions: qs.map(q => ({
+              ...q,
+              marks: Number(q.marks) > 0 ? Number(q.marks) : fallbackQMarks,
+              sectionId: section.id // ensure sectionId links back to the section
+            }))
+          };
+        });
 
         setSections(normalizedData);
 
@@ -1089,13 +1097,15 @@ const ExaminerMarking = () => {
                 }
               }
 
-              updated[q.questionId].marksAwarded = anno.marks;
+              const awardedMark = Number(anno.marks) || 0;
+              updated[q.questionId].marksAwarded = awardedMark;
               updated[q.questionId].isAttempted = true;
               updated[q.questionId].isSkipped = false;
               
-              // Cap at max marks for this specific question/sub-part
-              if (updated[q.questionId].marksAwarded > q.marks) {
-                updated[q.questionId].marksAwarded = q.marks;
+              // Cap at max marks for this specific question/sub-part when configured (> 0)
+              const qMaxMarks = Number(q.marks) || 0;
+              if (qMaxMarks > 0 && updated[q.questionId].marksAwarded > qMaxMarks) {
+                updated[q.questionId].marksAwarded = qMaxMarks;
               }
             }
           }
@@ -1114,7 +1124,7 @@ const ExaminerMarking = () => {
           }
         });
 
-        if (secSum > sec.totalMarks) {
+        if (Number(sec.totalMarks) > 0 && secSum > Number(sec.totalMarks)) {
           let excess = secSum - sec.totalMarks;
           
           // Iterate backwards to reduce the excess from attempted questions

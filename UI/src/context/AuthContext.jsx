@@ -79,12 +79,13 @@ export function AuthProvider({ children }) {
 
   const login = async (email, password) => {
     try {
-      setLoading(true);
       setError(null);
       
       const response = await apiCall('/auth/login', {
         method: 'POST',
-        body: { email, password }
+        body: { email, password },
+        ignoreAuthRedirect: true,
+        hideErrorToast: true
       });
 
       const userObj = response.user;
@@ -104,8 +105,6 @@ export function AuthProvider({ children }) {
     } catch (err) {
       setError(err.message || 'Login failed');
       throw err;
-    } finally {
-      setLoading(false);
     }
   };
 

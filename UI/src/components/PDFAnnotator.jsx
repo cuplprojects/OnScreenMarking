@@ -20,6 +20,8 @@ const PDFAnnotator = forwardRef(({ onAnnotationsChange, currentQuestion, current
   const [annoSize, setAnnoSize] = useState(18);
   const [annoBold, setAnnoBold] = useState(false);
   const [annoItalic, setAnnoItalic] = useState(false);
+  const DEFAULT_MARK_ANNO_SIZE = 28;
+  const DEFAULT_MARK_ANNO_BOLD = true;
   const [selectedText, setSelectedText] = useState('');
   const canvasContextRef = useRef(null);
   const [imageSource, setImageSource] = useState(null);
@@ -342,8 +344,8 @@ const PDFAnnotator = forwardRef(({ onAnnotationsChange, currentQuestion, current
         y,
         color: '#00AA00',
         lineWidth: 2,
-        size: annoSize,
-        bold: annoBold,
+        size: DEFAULT_MARK_ANNO_SIZE,
+        bold: DEFAULT_MARK_ANNO_BOLD,
         italic: annoItalic,
         questionId: qLabel,
         questionMasterId: qMasterId,
@@ -489,7 +491,6 @@ const PDFAnnotator = forwardRef(({ onAnnotationsChange, currentQuestion, current
         }
       } else {
         setAnnotations([]);
-        onAnnotationsChange?.([]);
       }
       setSelectedAnno(null);
     }
@@ -1005,17 +1006,18 @@ const PDFAnnotator = forwardRef(({ onAnnotationsChange, currentQuestion, current
     if (anno.questionId && (anno.marks !== undefined || anno.isSkipped)) {
       ctx.save();
 
-      // Scale pill proportionally with annotation size, bold, and italic
-      const pillScale = anno.size ? anno.size / 18 : 1;
-      const FONT_SIZE = Math.max(8, Math.round(11 * pillScale));
-      const PILL_PAD_X = Math.max(4, Math.round(6 * pillScale));
-      const PILL_PAD_Y = Math.max(2, Math.round(4 * pillScale));
-      const BADGE_R = Math.max(6, Math.round(9 * pillScale));
-      const BADGE_GAP = Math.max(3, Math.round(4 * pillScale));
-      const CORNER_R = Math.max(3, Math.round(4 * pillScale));
+      // Scale pill proportionally with annotation size, bold, italic, and zoom
+      const basePillScale = anno.size ? anno.size / 18 : 1;
+      const pillScale = basePillScale * drawZoom;
+      const FONT_SIZE = Math.max(2, 11 * pillScale);
+      const PILL_PAD_X = 6 * pillScale;
+      const PILL_PAD_Y = 4 * pillScale;
+      const BADGE_R = 9 * pillScale;
+      const BADGE_GAP = 4 * pillScale;
+      const CORNER_R = 4 * pillScale;
       const isPillBold = anno.bold !== undefined ? Boolean(anno.bold) : true;
       const isPillItalic = Boolean(anno.italic);
-      const BORDER_W = (isPillBold ? 2.2 : 1.3) * Math.max(0.85, pillScale * 0.9);
+      const BORDER_W = Math.max(0.5, (isPillBold ? 2.2 : 1.3) * Math.max(0.85, basePillScale * 0.9) * drawZoom);
       const fontPrefix = `${isPillItalic ? 'italic ' : ''}${isPillBold ? 'bold ' : ''}`;
 
       ctx.font = `${fontPrefix}${FONT_SIZE}px Arial`;
@@ -1025,8 +1027,7 @@ const PDFAnnotator = forwardRef(({ onAnnotationsChange, currentQuestion, current
       const isSkipped = anno.isSkipped;
       const themeColor = isSkipped ? '#FF8C00' : (isCorrect ? '#008000' : '#CC0000');
 
-      // Compact label: (5)|S:A|Q:13 or (2)|S:A|Q:01a
-      const markPart = anno.marks !== undefined ? (isSkipped ? 'Skip' : String(anno.marks)) : '';
+      // Compact label: S:A|Q:13 or Q:01a (marks are already shown in the left badge circle)
       let displayQ = anno.questionId;
       if (anno.questionNo !== undefined && anno.part !== undefined) {
         const padded = !isNaN(anno.questionNo) && Number(anno.questionNo) < 10 ? '0' + anno.questionNo : anno.questionNo;
@@ -1037,7 +1038,7 @@ const PDFAnnotator = forwardRef(({ onAnnotationsChange, currentQuestion, current
       const secAbbr = anno.stepName
         ? (anno.stepName.match(/section\s*(\w+)/i)?.[1] || anno.stepName.substring(0, 2)).toUpperCase()
         : '';
-      const label = secAbbr ? `(${markPart})|S:${secAbbr}|Q:${displayQ}` : `(${markPart})|Q:${displayQ}`;
+      const label = secAbbr ? `S:${secAbbr}|Q:${displayQ}` : `Q:${displayQ}`;
 
       // Annotation screen position
       const px = anno.x ? anno.x * drawZoom : (anno.points?.[0]?.x * drawZoom);
@@ -1049,9 +1050,9 @@ const PDFAnnotator = forwardRef(({ onAnnotationsChange, currentQuestion, current
       const totalH = Math.max(BADGE_R * 2, FONT_SIZE) + PILL_PAD_Y * 2;
 
       // RIGHT-ALIGNED: pill right edge anchors at px, pill grows leftward above the symbol
-      const pillRight = px + Math.max(4, Math.round(4 * pillScale));
+      const pillRight = px + 4 * pillScale;
       const pillLeft  = pillRight - totalW;
-      const pillTop   = py - symbolSize - totalH - 4;
+      const pillTop   = py - symbolSize - totalH - 4 * drawZoom;
       const pillCenterY = pillTop + totalH / 2;
 
       // Pill background
@@ -1083,7 +1084,7 @@ const PDFAnnotator = forwardRef(({ onAnnotationsChange, currentQuestion, current
       ctx.fillStyle = themeColor;
       ctx.fill();
 
-      ctx.font = `${fontPrefix}${Math.max(7, FONT_SIZE - 2)}px Arial`;
+      ctx.font = `${fontPrefix}${Math.max(1.5, 9 * pillScale)}px Arial`;
       ctx.fillStyle = '#FFFFFF';
       ctx.textAlign = 'center';
       ctx.fillText(isSkipped ? 'S' : String(anno.marks ?? ''), badgeCX, pillCenterY);
@@ -1133,13 +1134,13 @@ const PDFAnnotator = forwardRef(({ onAnnotationsChange, currentQuestion, current
         if (dist < hitRadius) return true;
 
         if (anno.questionId && (anno.marks !== undefined || anno.isSkipped)) {
-          const pillScale = anno.size ? anno.size / 18 : 1;
-          const FONT_SIZE = Math.max(8, Math.round(11 * pillScale));
-          const PILL_PAD_X = Math.max(4, Math.round(6 * pillScale));
-          const PILL_PAD_Y = Math.max(2, Math.round(4 * pillScale));
-          const BADGE_R = Math.max(6, Math.round(9 * pillScale));
-          const BADGE_GAP = Math.max(3, Math.round(4 * pillScale));
-          const estimatedTextW = Math.round(150 * pillScale);
+          const pillScale = (anno.size ? anno.size / 18 : 1) * zoom;
+          const FONT_SIZE = Math.max(2, 11 * pillScale);
+          const PILL_PAD_X = 6 * pillScale;
+          const PILL_PAD_Y = 4 * pillScale;
+          const BADGE_R = 9 * pillScale;
+          const BADGE_GAP = 4 * pillScale;
+          const estimatedTextW = 95 * pillScale;
           const totalW = BADGE_R * 2 + BADGE_GAP + estimatedTextW + PILL_PAD_X * 2;
           const totalH = Math.max(BADGE_R * 2, FONT_SIZE) + PILL_PAD_Y * 2;
 
@@ -1147,13 +1148,13 @@ const PDFAnnotator = forwardRef(({ onAnnotationsChange, currentQuestion, current
           const symSz = (anno.size ? anno.size * 1.35 : baseLw * 10) * zoom;
           const px = anno.x * zoom;
           const py = anno.y * zoom;
-          const pillRight = px + Math.max(4, Math.round(4 * pillScale));
+          const pillRight = px + 4 * pillScale;
           const pillLeft  = pillRight - totalW;
-          const pillTop   = py - symSz - totalH - 4;
+          const pillTop   = py - symSz - totalH - 4 * zoom;
           const pillBot   = pillTop + totalH;
 
-          return screenX >= pillLeft - 4 && screenX <= pillRight + 4 &&
-                 screenY >= pillTop - 4  && screenY <= pillBot  + 4;
+          return screenX >= pillLeft - 4 * zoom && screenX <= pillRight + 4 * zoom &&
+                 screenY >= pillTop - 4 * zoom  && screenY <= pillBot  + 4 * zoom;
         }
         return false;
       }
@@ -1455,8 +1456,8 @@ const PDFAnnotator = forwardRef(({ onAnnotationsChange, currentQuestion, current
       x, y,
       color: '#00AA00',
       lineWidth: 2,
-      size: annoSize,
-      bold: annoBold,
+      size: DEFAULT_MARK_ANNO_SIZE,
+      bold: DEFAULT_MARK_ANNO_BOLD,
       italic: annoItalic,
       questionId: qLabel,
       questionMasterId: qMasterId,
@@ -1617,7 +1618,7 @@ const PDFAnnotator = forwardRef(({ onAnnotationsChange, currentQuestion, current
     }
   };
 
-  const handleNextInModal = () => {
+  const handleNavigateInModal = (direction) => {
     if (!pendingAnno) return;
 
     // 1. Determine if there is a mark or skip to commit for the current question
@@ -1698,98 +1699,119 @@ const PDFAnnotator = forwardRef(({ onAnnotationsChange, currentQuestion, current
       };
     }
 
-    // 4. Find the NEXT eligible question (skipping locked/conflicting group questions like 16B)
+    // 4. Find the next/previous eligible question (skipping locked/conflicting group questions like 16B)
     const allQuestions = sections.flatMap(s => s.questions || []);
     const curIndex = allQuestions.findIndex(q => q.questionId === currentQ?.questionId);
 
-    let nextQ = null;
+    const isEligibleTarget = (cand) => {
+      const m = projectedMarks[cand.questionId];
+      const isAtt = (m?.isAttempted || Number(m?.marksAwarded) > 0 || m?.isSkipped);
+      const allowed = canAttemptQuestion ? canAttemptQuestion(cand, projectedMarks) : true;
+      return direction === 'prev' ? (isAtt || allowed) : (!isAtt && allowed);
+    };
+
+    let targetQ = null;
     if (curIndex !== -1) {
-      // Search forward from curIndex + 1
-      for (let i = curIndex + 1; i < allQuestions.length; i++) {
-        const cand = allQuestions[i];
-        const m = projectedMarks[cand.questionId];
-        const isAtt = (m?.isAttempted || Number(m?.marksAwarded) > 0 || m?.isSkipped);
-        if (!isAtt && canAttemptQuestion && canAttemptQuestion(cand, projectedMarks)) {
-          nextQ = cand;
-          break;
-        }
-      }
-      // Wrap around if needed
-      if (!nextQ) {
-        for (let i = 0; i < curIndex; i++) {
-          const cand = allQuestions[i];
-          const m = projectedMarks[cand.questionId];
-          const isAtt = (m?.isAttempted || Number(m?.marksAwarded) > 0 || m?.isSkipped);
-          if (!isAtt && canAttemptQuestion && canAttemptQuestion(cand, projectedMarks)) {
-            nextQ = cand;
+      if (direction === 'prev') {
+        for (let i = curIndex - 1; i >= 0; i--) {
+          if (isEligibleTarget(allQuestions[i])) {
+            targetQ = allQuestions[i];
             break;
+          }
+        }
+        if (!targetQ) {
+          for (let i = allQuestions.length - 1; i > curIndex; i--) {
+            if (isEligibleTarget(allQuestions[i])) {
+              targetQ = allQuestions[i];
+              break;
+            }
+          }
+        }
+      } else {
+        for (let i = curIndex + 1; i < allQuestions.length; i++) {
+          if (isEligibleTarget(allQuestions[i])) {
+            targetQ = allQuestions[i];
+            break;
+          }
+        }
+        if (!targetQ) {
+          for (let i = 0; i < curIndex; i++) {
+            if (isEligibleTarget(allQuestions[i])) {
+              targetQ = allQuestions[i];
+              break;
+            }
           }
         }
       }
     }
 
-    // 5. If next eligible question found, advance to it in the modal
-    if (nextQ) {
-      onSelectQuestion?.(nextQ);
+    // 5. If target question found, switch to it in the modal
+    if (targetQ) {
+      onSelectQuestion?.(targetQ);
 
-      const nextQMasterId = nextQ.questionId;
-      const nextQNo = nextQ.questionNo;
-      const nextPart = nextQ.part || '';
-      const nextQLabel = nextPart ? `${nextQNo}${nextPart}` : String(nextQNo);
+      const targetQMasterId = targetQ.questionId;
+      const targetQNo = targetQ.questionNo;
+      const targetPart = targetQ.part || '';
+      const targetQLabel = targetPart ? `${targetQNo}${targetPart}` : String(targetQNo);
 
-      const nextSecName = sections.find(sec => 
-        sec.questions?.some(q => (nextQMasterId && q.questionId === nextQMasterId) || q.questionNo === nextQNo)
+      const targetSecName = sections.find(sec => 
+        sec.questions?.some(q => (targetQMasterId && q.questionId === targetQMasterId) || q.questionNo === targetQNo)
       )?.name || (sections[0]?.name || '');
 
-      const nextExisting = latestAnnos.find(a => 
-        ((nextQMasterId && a.questionMasterId === nextQMasterId) || String(a.questionId).toLowerCase() === nextQLabel.toLowerCase() || String(a.questionId) === String(nextQNo)) && 
+      const targetExisting = latestAnnos.find(a => 
+        ((targetQMasterId && a.questionMasterId === targetQMasterId) || String(a.questionId).toLowerCase() === targetQLabel.toLowerCase() || String(a.questionId) === String(targetQNo)) && 
         (a.marks !== undefined || a.isSkipped)
       );
 
-      if (nextExisting) {
-        if (nextExisting.page !== undefined && nextExisting.page !== currentPage) {
-          setCurrentPage(nextExisting.page);
+      if (targetExisting) {
+        if (targetExisting.page !== undefined && targetExisting.page !== currentPage) {
+          setCurrentPage(targetExisting.page);
         }
-        setPendingAnno(nextExisting);
-        setMarkInput(nextExisting.marks !== undefined ? String(nextExisting.marks) : '');
-        setStepName(nextExisting.stepName || nextSecName);
-        setIsSkipped(!!nextExisting.isSkipped);
+        setPendingAnno(targetExisting);
+        setMarkInput(targetExisting.marks !== undefined ? String(targetExisting.marks) : '');
+        setStepName(targetExisting.stepName || targetSecName);
+        setIsSkipped(!!targetExisting.isSkipped);
         setShowMarkPopup(true);
       } else {
         const x = (canvasSize.width || 800) - 50;
-        const y = Math.max(10, Math.min((canvasSize.height || 600) - 20, (pendingAnno?.y || 120) + 30));
+        const y = Math.max(10, Math.min((canvasSize.height || 600) - 20, (pendingAnno?.y || 120) + (direction === 'prev' ? -30 : 30)));
         const newAnno = {
           type: 'tick',
           x, y,
           color: '#00AA00',
           lineWidth: 2,
-          size: annoSize,
-          bold: annoBold,
+          size: DEFAULT_MARK_ANNO_SIZE,
+          bold: DEFAULT_MARK_ANNO_BOLD,
           italic: annoItalic,
-          questionId: nextQLabel,
-          questionMasterId: nextQMasterId,
-          questionNo: nextQNo,
-          part: nextPart,
-          maxMarks: nextQ.marks,
-          stepName: nextSecName,
+          questionId: targetQLabel,
+          questionMasterId: targetQMasterId,
+          questionNo: targetQNo,
+          part: targetPart,
+          maxMarks: targetQ.marks,
+          stepName: targetSecName,
           page: currentPage,
           id: Date.now()
         };
         setPendingAnno(newAnno);
         setMarkInput('');
-        setStepName(nextSecName);
-        setIsSkipped(Boolean(nextQMasterId && projectedMarks[nextQMasterId]?.isSkipped));
+        setStepName(targetSecName);
+        setIsSkipped(Boolean(targetQMasterId && projectedMarks[targetQMasterId]?.isSkipped));
         setShowMarkPopup(true);
       }
-    } else {
+    } else if (direction === 'next') {
       // All questions evaluated or none remaining
       setShowMarkPopup(false);
       setPendingAnno(null);
       setMarkInput('');
       setIsSkipped(false);
       message.info("All questions in this paper have been evaluated!");
+    } else {
+      message.info("No previous eligible question available.");
     }
   };
+
+  const handleNextInModal = () => handleNavigateInModal('next');
+  const handlePrevInModal = () => handleNavigateInModal('prev');
 
   const clearCanvas = () => {
     setAnnotations([]);
@@ -2410,7 +2432,7 @@ const PDFAnnotator = forwardRef(({ onAnnotationsChange, currentQuestion, current
       {/* Mark Entry Popup */}
       {showMarkPopup && (
         <div className="fixed inset-0 bg-black/20 flex items-center justify-center z-[70]">
-          <div className="bg-white rounded-lg border border-gray-300 shadow-xl w-84 min-w-[340px] animate-in zoom-in duration-150">
+          <div className="bg-white rounded-lg border border-gray-300 shadow-xl min-w-[380px] max-w-[95vw] animate-in zoom-in duration-150">
             <div className="bg-gray-50 px-3.5 py-2.5 border-b border-gray-200 rounded-t-lg flex justify-between items-center">
               <span className="text-[14px] font-bold text-gray-800">
                 {(() => {
@@ -2525,7 +2547,7 @@ const PDFAnnotator = forwardRef(({ onAnnotationsChange, currentQuestion, current
               </div>
             )}
             
-            <div className="p-3 flex gap-2 border-t border-gray-200 items-center justify-end">
+            <div className="p-3 flex gap-1.5 border-t border-gray-200 items-center justify-end">
               {/* If existing annotation has marks or is skipped, show Clear Mark button */}
               {pendingAnno && (pendingAnno.marks !== undefined || pendingAnno.isSkipped || Boolean(pendingAnno.questionMasterId && questionMarks?.[pendingAnno.questionMasterId]?.isSkipped)) && (
                 <button
@@ -2590,11 +2612,21 @@ const PDFAnnotator = forwardRef(({ onAnnotationsChange, currentQuestion, current
               )}
               <button 
                 type="button"
-                onClick={handleNextInModal}
-                className="text-sm bg-emerald-600 hover:bg-emerald-700 text-white px-3 py-2 rounded-lg font-semibold transition-colors cursor-pointer shrink-0 flex items-center gap-1 shadow-xs"
-                title="Save and advance to next question"
+                onClick={handlePrevInModal}
+                className="bg-emerald-600 hover:bg-emerald-700 text-white p-2 rounded-lg font-semibold transition-colors cursor-pointer shrink-0 flex items-center justify-center shadow-xs"
+                title="Previous question"
+                aria-label="Previous question"
               >
-                Next <ChevronRight size={14} />
+                <ChevronLeft size={16} />
+              </button>
+              <button 
+                type="button"
+                onClick={handleNextInModal}
+                className="bg-emerald-600 hover:bg-emerald-700 text-white p-2 rounded-lg font-semibold transition-colors cursor-pointer shrink-0 flex items-center justify-center shadow-xs"
+                title="Save and advance to next question"
+                aria-label="Next question"
+              >
+                <ChevronRight size={16} />
               </button>
               <button 
                 type="button"

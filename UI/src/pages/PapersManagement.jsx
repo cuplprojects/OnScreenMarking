@@ -430,6 +430,7 @@ export default function PapersManagement({ isTab = false }) {
   const [isEditExaminerDropdownOpen, setIsEditExaminerDropdownOpen] = useState(false);
   const [isUploadingEditPdf, setIsUploadingEditPdf] = useState(false);
   const [selectedEditFileName, setSelectedEditFileName] = useState("");
+  const [pendingAddPdfFile, setPendingAddPdfFile] = useState(null);
   const editPdfInputRef = React.useRef(null);
   const editExaminerDropdownRef = React.useRef(null);
   const [isBatchDropdownOpen, setIsBatchDropdownOpen] = useState(false);
@@ -568,6 +569,11 @@ export default function PapersManagement({ isTab = false }) {
       });
       setSelectedSubjects([]);
       setSelectedMasterSectionIds([]);
+      setPendingAddPdfFile(null);
+      setSelectedEditFileName("");
+      setEditAssignedExaminers([]);
+      setEditPendingRemovals([]);
+      setEditingPaper(null);
       setEditingId(null);
       setShowForm(true);
     }
@@ -931,17 +937,46 @@ export default function PapersManagement({ isTab = false }) {
         savedPaperId = res?.paperId || res?.id || res;
       }
 
-      // Save examiner assignments in edit mode
-      if (editingId) {
-        try {
-          const targetProjId = targetProjectId || projectId;
+      const targetProjId = targetProjectId || projectId;
 
-          // 1. Process removals
-          for (const remId of editPendingRemovals) {
-            try {
-              await apiCall(`/PaperExaminers/${remId}`, { method: 'DELETE' });
-            } catch (delErr) {
-              console.warn("Failed to delete examiner assignment:", delErr);
+      if (!editingId && pendingAddPdfFile && savedPaperId) {
+        try {
+          await paperService.uploadQuestionPaper(
+            parseInt(savedPaperId, 10),
+            parseInt(targetProjId, 10),
+            pendingAddPdfFile
+          );
+        } catch (qpErr) {
+          console.error("Failed to upload Question Paper PDF while adding paper:", qpErr);
+          message.warning("Paper created, but Question Paper PDF upload failed: " + (qpErr?.message || "Please upload it from Edit."));
+        }
+      }
+
+      if (savedPaperId && hasSectionBatchChanged && selectedMasterSectionIds && selectedMasterSectionIds.length > 0) {
+        await sectionService.savePaperMasterSections(
+          savedPaperId,
+          selectedMasterSectionIds,
+          parseInt(targetProjectId, 10)
+        );
+        await sectionService.importMasterSections({
+          projectId: parseInt(targetProjectId, 10),
+          targetPaperIds: [parseInt(savedPaperId, 10)],
+          masterSectionIds: selectedMasterSectionIds,
+          overwriteExisting: true
+        });
+      }
+
+      // Save examiner assignments (for both Add Paper and Edit Paper)
+      if (savedPaperId) {
+        try {
+          // 1. Process removals (Edit mode only)
+          if (editingId) {
+            for (const remId of editPendingRemovals) {
+              try {
+                await apiCall(`/PaperExaminers/${remId}`, { method: 'DELETE' });
+              } catch (delErr) {
+                console.warn("Failed to delete examiner assignment:", delErr);
+              }
             }
           }
 
@@ -963,41 +998,32 @@ export default function PapersManagement({ isTab = false }) {
             });
           }
 
-          // Optimistically update the table row for this paper immediately
-          setPapers(prev => prev.map(p => {
-            if (p.paperId === parseInt(savedPaperId, 10)) {
-              const updatedExaminers = editAssignedExaminers.map(a => ({
-                id: a.examinerId || (a.examiner && a.examiner.id) || a.id,
-                name: a.examiner?.name || a.name || 'Examiner',
-                email: a.examiner?.email || a.email || ''
-              }));
-              return {
-                ...p,
-                catchNo: newCatchNo,
-                assignedExaminers: updatedExaminers,
-                isExaminerAssigned: updatedExaminers.length > 0,
-                expertsCount: updatedExaminers.length
-              };
-            }
-            return p;
-          }));
+          // Optimistically update the table row in Edit mode
+          if (editingId) {
+            setPapers(prev => prev.map(p => {
+              if (p.paperId === parseInt(savedPaperId, 10)) {
+                const updatedExaminers = editAssignedExaminers.map(a => ({
+                  id: a.examinerId || (a.examiner && a.examiner.id) || a.id,
+                  name: a.examiner?.name || a.name || 'Examiner',
+                  email: a.examiner?.email || a.email || ''
+                }));
+                return {
+                  ...p,
+                  catchNo: newCatchNo,
+                  assignedExaminers: updatedExaminers,
+                  isExaminerAssigned: updatedExaminers.length > 0,
+                  expertsCount: updatedExaminers.length
+                };
+              }
+              return p;
+            }));
+          }
         } catch (exErr) {
           console.error("Failed to persist examiner assignments:", exErr);
+          if (!editingId) {
+            message.warning("Paper created, but assigning examiners failed. You can assign them from Edit.");
+          }
         }
-      }
-
-      if (savedPaperId && hasSectionBatchChanged && selectedMasterSectionIds && selectedMasterSectionIds.length > 0) {
-        await sectionService.savePaperMasterSections(
-          savedPaperId,
-          selectedMasterSectionIds,
-          parseInt(targetProjectId, 10)
-        );
-        await sectionService.importMasterSections({
-          projectId: parseInt(targetProjectId, 10),
-          targetPaperIds: [parseInt(savedPaperId, 10)],
-          masterSectionIds: selectedMasterSectionIds,
-          overwriteExisting: true
-        });
       }
 
       handleCancel();
@@ -1118,20 +1144,18 @@ export default function PapersManagement({ isTab = false }) {
     }
   };
 
-  const loadExaminersForEdit = async (paper, fullPaper) => {
+  const fetchAvailableExaminersForSubjects = useCallback(async (subIds = [], projIdOverride = null, paperUniId = null, fallbackSubjectId = null) => {
     setLoadingEditExaminers(true);
     try {
-      const project = projects.find(p => p.projectId === (paper.projectId || projectId));
-      const projUniversityId = project?.universityId || paper.universityId || activeUniversityId;
+      const targetProjId = projIdOverride || formData.projectId || projectId;
+      const project = projects.find(p => String(p.projectId) === String(targetProjId));
+      const projUniversityId = project?.universityId || paperUniId || activeUniversityId;
 
-      const subIds = (fullPaper?.subjectIds && fullPaper.subjectIds.length > 0)
-        ? fullPaper.subjectIds
-        : (paper.subjectId ? [paper.subjectId] : (fullPaper?.subjectPapers?.map(sp => sp.subjectId) || []));
-
+      const normalizedSubIds = (subIds || []).map(id => parseInt(id, 10)).filter(id => !isNaN(id) && id > 0);
       let allExaminers = [];
-      if (subIds.length > 0) {
+      if (normalizedSubIds.length > 0) {
         const examinerSets = await Promise.all(
-          subIds.map(sId => apiCall(`/users/examiners?subjectId=${sId}${projUniversityId ? `&universityId=${projUniversityId}` : ''}`))
+          normalizedSubIds.map(sId => apiCall(`/users/examiners?subjectId=${sId}${projUniversityId ? `&universityId=${projUniversityId}` : ''}`))
         );
         const examinerMap = new Map();
         examinerSets.forEach(examList => {
@@ -1146,16 +1170,51 @@ export default function PapersManagement({ isTab = false }) {
         allExaminers = await apiCall(`/users/examiners${projUniversityId ? `?universityId=${projUniversityId}` : ''}`);
       }
 
-      const filteredExaminers = allExaminers.filter(ex => {
-        const matchesUni = !projUniversityId || ex.universityId === parseInt(projUniversityId);
-        const exSubjectIds = [ex.subjectId1, ex.subjectId2, ex.subjectId3].filter(Boolean);
-        const matchesSub = subIds.length > 0
-          ? exSubjectIds.some(sid => subIds.includes(sid))
-          : (paper.subjectId ? exSubjectIds.includes(parseInt(paper.subjectId)) : true);
+      const filteredExaminers = (Array.isArray(allExaminers) ? allExaminers : []).filter(ex => {
+        const matchesUni = !projUniversityId || ex.universityId === parseInt(projUniversityId, 10);
+        const exSubjectIds = [ex.subjectId1, ex.subjectId2, ex.subjectId3].filter(Boolean).map(id => parseInt(id, 10));
+        const matchesSub = normalizedSubIds.length > 0
+          ? exSubjectIds.some(sid => normalizedSubIds.includes(sid))
+          : (fallbackSubjectId ? exSubjectIds.includes(parseInt(fallbackSubjectId, 10)) : true);
         return matchesUni && matchesSub;
       });
 
       setEditAvailableExaminers(filteredExaminers);
+      return filteredExaminers;
+    } catch (e) {
+      console.error("Failed to load available examiners:", e);
+      setEditAvailableExaminers([]);
+      return [];
+    } finally {
+      setLoadingEditExaminers(false);
+    }
+  }, [projects, formData.projectId, projectId, activeUniversityId]);
+
+  useEffect(() => {
+    if (!showForm || editingId) return;
+    fetchAvailableExaminersForSubjects(selectedSubjects).then((filtered) => {
+      if (selectedSubjects.length > 0) {
+        const allowedIds = new Set((filtered || []).map(ex => ex.id));
+        setEditAssignedExaminers(prev =>
+          prev.filter(a => allowedIds.has(a.examinerId || a.examiner?.id || a.id))
+        );
+      }
+    });
+  }, [showForm, editingId, selectedSubjects, fetchAvailableExaminersForSubjects]);
+
+  const loadExaminersForEdit = async (paper, fullPaper) => {
+    setLoadingEditExaminers(true);
+    try {
+      const subIds = (fullPaper?.subjectIds && fullPaper.subjectIds.length > 0)
+        ? fullPaper.subjectIds
+        : (paper.subjectId ? [paper.subjectId] : (fullPaper?.subjectPapers?.map(sp => sp.subjectId) || []));
+
+      await fetchAvailableExaminersForSubjects(
+        subIds,
+        paper.projectId || projectId,
+        paper.universityId,
+        paper.subjectId
+      );
 
       const targetProjId = paper.projectId || projectId;
       let assigned = [];
@@ -1225,9 +1284,15 @@ export default function PapersManagement({ isTab = false }) {
   };
 
   const handleUploadEditFile = async (file) => {
-    if (!file || !editingId) return;
+    if (!file) return;
     if (file.type !== "application/pdf" && !file.name.toLowerCase().endsWith(".pdf")) {
       message.error("Please select a valid PDF file.");
+      if (editPdfInputRef.current) editPdfInputRef.current.value = "";
+      return;
+    }
+    if (!editingId) {
+      setPendingAddPdfFile(file);
+      setSelectedEditFileName(file.name);
       if (editPdfInputRef.current) editPdfInputRef.current.value = "";
       return;
     }
@@ -1408,6 +1473,7 @@ export default function PapersManagement({ isTab = false }) {
     setSelectedSubjects([]);
     setSelectedMasterSectionIds([]);
     setSelectedEditFileName("");
+    setPendingAddPdfFile(null);
     setEditingId(null);
     setEditingPaper(null);
     setEditAssignedExaminers([]);
@@ -2752,6 +2818,11 @@ export default function PapersManagement({ isTab = false }) {
                                 });
                                 setSelectedSubjects([]);
                                 setSelectedMasterSectionIds([]);
+                                setPendingAddPdfFile(null);
+                                setSelectedEditFileName("");
+                                setEditAssignedExaminers([]);
+                                setEditPendingRemovals([]);
+                                setEditingPaper(null);
                                 setEditingId(null);
                                 setShowForm(true);
                               }}
@@ -5805,8 +5876,7 @@ export default function PapersManagement({ isTab = false }) {
                                   </span>
                                 </div>
 
-                                {editingId ? (
-                                  !isReadOnlyPreview ? (
+                                {!isReadOnlyPreview ? (
                                     <div className="space-y-1">
                                       {/* File Selector Input */}
                                       <div className="flex items-center gap-2 bg-white border border-teal-200/80 hover:border-teal-300 rounded-lg px-2 py-1 min-h-[36px] max-h-[36px] shadow-2xs transition-colors">
@@ -5821,6 +5891,20 @@ export default function PapersManagement({ isTab = false }) {
                                         <span className="text-xs text-gray-400 font-normal truncate flex-1">
                                           {selectedEditFileName || "No file chosen"}
                                         </span>
+                                        {!editingId && pendingAddPdfFile && (
+                                          <button
+                                            type="button"
+                                            onClick={() => {
+                                              setPendingAddPdfFile(null);
+                                              setSelectedEditFileName("");
+                                              if (editPdfInputRef.current) editPdfInputRef.current.value = "";
+                                            }}
+                                            className="text-gray-400 hover:text-red-500 p-0.5 rounded transition-colors cursor-pointer shrink-0"
+                                            title="Remove selected PDF"
+                                          >
+                                            <X size={12} />
+                                          </button>
+                                        )}
                                         <input
                                           type="file"
                                           ref={editPdfInputRef}
@@ -5838,9 +5922,9 @@ export default function PapersManagement({ isTab = false }) {
                                           ? (formData.questionPaperPdfUrl.startsWith('http://') || formData.questionPaperPdfUrl.startsWith('https://') || formData.questionPaperPdfUrl.startsWith('blob:')
                                             ? formData.questionPaperPdfUrl
                                             : `${import.meta.env.VITE_API_URL ? import.meta.env.VITE_API_URL.replace('/api', '') : ''}/${formData.questionPaperPdfUrl.replace(/^\//, '')}`)
-                                          : '#';
+                                          : null;
 
-                                        return (
+                                        return fileUrl ? (
                                           <a
                                             href={fileUrl}
                                             target="_blank"
@@ -5851,6 +5935,11 @@ export default function PapersManagement({ isTab = false }) {
                                             <FileText size={12} className="text-blue-500 shrink-0" />
                                             <span className="truncate">{fileName}</span>
                                           </a>
+                                        ) : (
+                                          <div className="text-[11px] text-teal-700 flex items-center gap-1.5 truncate font-medium pl-0.5">
+                                            <FileText size={12} className="text-teal-600 shrink-0" />
+                                            <span className="truncate">{fileName} (ready to upload on save)</span>
+                                          </div>
                                         );
                                       })()}
                                     </div>
@@ -5882,12 +5971,7 @@ export default function PapersManagement({ isTab = false }) {
                                         )}
                                       </div>
                                     </div>
-                                  )
-                                ) : (
-                                  <div className="min-h-[36px] max-h-[36px] px-2.5 py-1 rounded-lg border border-dashed border-teal-200 text-center text-xs text-gray-400 flex items-center justify-center font-medium">
-                                    PDF can be uploaded after saving paper.
-                                  </div>
-                                )}
+                                  )}
                               </div>
 
                               {/* Assigned Examiners Card (Expanded Width) */}
@@ -5898,10 +5982,9 @@ export default function PapersManagement({ isTab = false }) {
                                   </span>
                                 </div>
 
-                                {editingId ? (
                                   <div className="relative" ref={editExaminerDropdownRef}>
                                     <div
-                                      onClick={() => { if (!isReadOnlyPreview && editingId) setIsEditExaminerDropdownOpen(prev => !prev); }}
+                                      onClick={() => { if (!isReadOnlyPreview) setIsEditExaminerDropdownOpen(prev => !prev); }}
                                       className={`w-full text-xs px-2.5 py-1 rounded-lg transition-all outline-none font-medium flex items-center justify-between gap-1.5 min-h-[36px] max-h-[36px] shadow-2xs select-none border ${isReadOnlyPreview
                                         ? 'bg-gray-100 text-gray-500 border-gray-200 cursor-not-allowed'
                                         : 'bg-white border-teal-200 text-gray-900 hover:border-teal-300 focus-within:ring-2 focus-within:ring-teal-500 cursor-pointer'
@@ -6089,13 +6172,8 @@ export default function PapersManagement({ isTab = false }) {
                                       </div>
                                     )}
                                   </div>
-                                ) : (
-                                  <div className="min-h-[36px] max-h-[36px] px-2.5 py-1 rounded-lg border border-dashed border-gray-200 text-center text-xs text-gray-400 flex items-center justify-center font-medium">
-                                    Examiners can be allotted after saving paper.
-                                  </div>
-                                )}
+                                </div>
                               </div>
-                            </div>
 
                             {/* Row 4: Section Configuration (Batch Selection & Manual Config) */}
                             {(() => {

@@ -191,6 +191,10 @@ namespace API.Controllers
                 if (master == null)
                     return NotFound(new { success = false, message = "Section not found" });
 
+                decimal fallbackMarks = master.TotalQuestions > 0
+                    ? Math.Round(master.TotalMarks / master.TotalQuestions, 2, MidpointRounding.AwayFromZero)
+                    : 0m;
+
                 var questions = await _context.QuestionMasters
                     .Where(qm => qm.BatchId == master.BatchId && qm.Section == master.Name)
                     .OrderBy(qm => qm.Id)
@@ -199,7 +203,7 @@ namespace API.Controllers
                         questionId        = qm.Id,
                         questionNo        = qm.Question,
                         part              = qm.Part,
-                        marks             = qm.Marks,
+                        marks             = qm.Marks > 0 ? qm.Marks : fallbackMarks,
                         typeId            = qm.QuestionTypeId,
                         questionTypeId    = qm.QuestionTypeId,
                         type              = qm.Type != null ? qm.Type : "MCQ",
@@ -1325,7 +1329,7 @@ namespace API.Controllers
                                 type              = !string.IsNullOrWhiteSpace(typeName) ? typeName : "MCQ",
                                 isOptional        = !string.IsNullOrEmpty(qm.Group),
                                 optionalGroupCode = qm.Group,
-                                marks             = qm.Marks
+                                marks             = qm.Marks > 0 ? qm.Marks : qMarks
                             };
                         }).ToList()
                 };

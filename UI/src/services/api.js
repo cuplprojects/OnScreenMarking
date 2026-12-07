@@ -14,6 +14,19 @@ const handleResponse = async (response, options = {}) => {
         !window.location.pathname.includes('/student-portal')) {
       window.location.href = '/login';
     }
+    if (options.ignoreAuthRedirect) {
+      let authErrorMessage = 'Unauthorized';
+      try {
+        const errorObj = await response.json();
+        authErrorMessage = errorObj?.message || authErrorMessage;
+      } catch (e) {}
+      if (!options.hideErrorToast) {
+        message.error(authErrorMessage);
+      }
+      const err = new Error(authErrorMessage);
+      err.status = 401;
+      throw err;
+    }
     throw new Error('Session expired');
   }
 
