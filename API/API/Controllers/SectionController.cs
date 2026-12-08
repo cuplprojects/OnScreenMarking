@@ -333,6 +333,77 @@ namespace API.Controllers
             }
         }
 
+        private static decimal CalculateEffectiveSectionMarks(SectionMasterDto dto)
+        {
+            if (dto.Questions == null || !dto.Questions.Any())
+                return 0m;
+
+            var groupedByCode = new Dictionary<string, Dictionary<string, decimal>>(StringComparer.OrdinalIgnoreCase);
+            var compulsoryByQNo = new Dictionary<string, decimal>(StringComparer.OrdinalIgnoreCase);
+            var standaloneOptByQNo = new Dictionary<string, decimal>(StringComparer.OrdinalIgnoreCase);
+
+            int rowIdx = 0;
+            foreach (var q in dto.Questions)
+            {
+                rowIdx++;
+                string qKey = string.IsNullOrWhiteSpace(q.QuestionNo) ? $"__ROW_{rowIdx}" : q.QuestionNo.Trim();
+                decimal marks = q.Marks;
+                string groupCode = (q.OptionalGroupCode ?? string.Empty).Trim();
+
+                if (!string.IsNullOrEmpty(groupCode))
+                {
+                    if (!groupedByCode.TryGetValue(groupCode, out var qMap))
+                    {
+                        qMap = new Dictionary<string, decimal>(StringComparer.OrdinalIgnoreCase);
+                        groupedByCode[groupCode] = qMap;
+                    }
+                    qMap[qKey] = qMap.TryGetValue(qKey, out var cur) ? cur + marks : marks;
+                }
+                else if (q.IsOptional)
+                {
+                    standaloneOptByQNo[qKey] = standaloneOptByQNo.TryGetValue(qKey, out var cur) ? cur + marks : marks;
+                }
+                else
+                {
+                    compulsoryByQNo[qKey] = compulsoryByQNo.TryGetValue(qKey, out var cur) ? cur + marks : marks;
+                }
+            }
+
+            decimal compulsorySum = compulsoryByQNo.Values.Sum();
+            decimal groupSum = groupedByCode.Values.Sum(qMap => qMap.Values.Max());
+
+            decimal standaloneSum = 0m;
+            if (standaloneOptByQNo.Any())
+            {
+                int fixedUnits = compulsoryByQNo.Count + groupedByCode.Count;
+                int allowedSlots = dto.MaxQuestionsToAttempt > 0
+                    ? Math.Max(0, dto.MaxQuestionsToAttempt - fixedUnits)
+                    : standaloneOptByQNo.Count;
+                standaloneSum = standaloneOptByQNo.Values
+                    .OrderByDescending(m => m)
+                    .Take(allowedSlots)
+                    .Sum();
+            }
+
+            return Math.Round(compulsorySum + groupSum + standaloneSum, 2, MidpointRounding.AwayFromZero);
+        }
+
+        private static string? ValidateSectionMasterMarks(SectionMasterDto dto)
+        {
+            if (dto.Questions == null || !dto.Questions.Any())
+                return null;
+
+            if (dto.Questions.Any(q => q.Marks < 0))
+                return $"Question marks cannot be negative in section '{dto.Name}'";
+
+            decimal effectiveMarks = CalculateEffectiveSectionMarks(dto);
+            decimal sectionTotal = Math.Round(dto.TotalMarks, 2, MidpointRounding.AwayFromZero);
+            if (effectiveMarks > sectionTotal + 0.01m)
+                return $"Effective question marks ({effectiveMarks}) exceed section total marks ({sectionTotal}) in '{dto.Name}'";
+
+            return null;
+        }
+
         [HttpPost("Masters")]
         [RequirePermission("MANAGE_SECTIONS")]
         public async Task<ActionResult> CreateSectionMaster([FromBody] SectionMasterDto dto)
@@ -341,6 +412,10 @@ namespace API.Controllers
             {
                 if (string.IsNullOrWhiteSpace(dto.Name))
                     return BadRequest(new { success = false, message = "Section name is required" });
+
+                var marksError = ValidateSectionMasterMarks(dto);
+                if (marksError != null)
+                    return BadRequest(new { success = false, message = marksError });
 
                 int assignedBatchId = dto.BatchId > 0 ? dto.BatchId : (await _context.SectionMasters.MaxAsync(sm => (int?)sm.BatchId) ?? 0) + 1;
                 var exists = await _context.SectionMasters.AnyAsync(sm => sm.BatchId == assignedBatchId && sm.Name.ToLower() == dto.Name.Trim().ToLower());
@@ -520,12 +595,17 @@ namespace API.Controllers
                             if (bm.MaxQuestionsToAttempt != dsMaxAttempt)
                             { isMatch = false; break; }
 
-                            // Compare questions for this section
+                            // Compare questions for this section sorted deterministically by (QuestionNo, Part)
                             var bmQuestions = candidateQMs
                                 .Where(q => q.BatchId == candidateId && q.Section.Trim().Equals(bm.Name.Trim(), StringComparison.OrdinalIgnoreCase))
-                                .OrderBy(q => q.Id)
+                                .OrderBy(q => (q.Question ?? "").Trim().TrimStart('Q', 'q'), StringComparer.OrdinalIgnoreCase)
+                                .ThenBy(q => (q.Part ?? "").Trim(), StringComparer.OrdinalIgnoreCase)
+                                .ThenBy(q => q.Id)
                                 .ToList();
-                            var dsQuestions = ds.Questions ?? new List<QuestionMasterDto>();
+                            var dsQuestions = (ds.Questions ?? new List<QuestionMasterDto>())
+                                .OrderBy(q => (q.QuestionNo ?? "").Trim().TrimStart('Q', 'q'), StringComparer.OrdinalIgnoreCase)
+                                .ThenBy(q => (q.Part ?? "").Trim(), StringComparer.OrdinalIgnoreCase)
+                                .ToList();
 
                             if (bmQuestions.Count != dsQuestions.Count)
                             { isMatch = false; break; }
@@ -538,6 +618,11 @@ namespace API.Controllers
                                 string bqNo = (bq.Question ?? "").Trim().TrimStart('Q', 'q');
                                 string dqNo = (dq.QuestionNo ?? "").Trim().TrimStart('Q', 'q');
                                 if (!string.Equals(bqNo, dqNo, StringComparison.OrdinalIgnoreCase))
+                                { isMatch = false; break; }
+
+                                string bqPart = (bq.Part ?? "").Trim();
+                                string dqPart = (dq.Part ?? "").Trim();
+                                if (!string.Equals(bqPart, dqPart, StringComparison.OrdinalIgnoreCase))
                                 { isMatch = false; break; }
 
                                 if (Math.Abs(bq.Marks - (decimal)dq.Marks) > 0.01m)
@@ -582,6 +667,10 @@ namespace API.Controllers
                 {
                     if (string.IsNullOrWhiteSpace(s.Name))
                         return BadRequest(new { success = false, message = "All sections must have a valid name" });
+
+                    var marksError = ValidateSectionMasterMarks(s);
+                    if (marksError != null)
+                        return BadRequest(new { success = false, message = marksError });
 
                     // Check for duplicate name within this batch in database
                     var existsInDb = await _context.SectionMasters.AnyAsync(sm => 
@@ -880,6 +969,10 @@ namespace API.Controllers
                 {
                     if (string.IsNullOrWhiteSpace(s.Name))
                         return BadRequest(new { success = false, message = "All sections must have a valid name" });
+
+                    var marksError = ValidateSectionMasterMarks(s);
+                    if (marksError != null)
+                        return BadRequest(new { success = false, message = marksError });
 
                     int totalQ = s.TotalQuestions > 0 ? s.TotalQuestions : (s.EndQuestion >= s.StartQuestion ? s.EndQuestion - s.StartQuestion + 1 : 1);
                     decimal totalMarks = Math.Round(s.TotalMarks, 2, MidpointRounding.AwayFromZero);
@@ -1405,8 +1498,25 @@ namespace API.Controllers
                     }
                 }
 
-                if (sectionDto.BatchId > 0) section.BatchId = sectionDto.BatchId;
-                if (section.BatchId <= 0) section.BatchId = 1;
+                // When editing and batchId is 0, create a new batch for this paper
+                // This ensures edits don't affect other papers using the same batch
+                int newBatchId = section.BatchId;
+                if (sectionDto.BatchId == 0)
+                {
+                    // Generate new batch ID (max existing batch + 1)
+                    newBatchId = await _context.SectionMasters.MaxAsync(sm => (int?)sm.BatchId) ?? 0;
+                    newBatchId = newBatchId + 1;
+                    section.BatchId = newBatchId;
+                }
+                else if (sectionDto.BatchId > 0)
+                {
+                    section.BatchId = sectionDto.BatchId;
+                }
+                else
+                {
+                    if (section.BatchId <= 0) section.BatchId = 1;
+                }
+
                 section.Name = sectionDto.Name.Trim();
                 section.Description = sectionDto.Description;
                 int distinctUpdateQ = sectionDto.Questions != null && sectionDto.Questions.Count > 0
@@ -1507,7 +1617,7 @@ namespace API.Controllers
                     await _context.SaveChangesAsync();
                 }
 
-                return Ok(new { success = true, message = "Section updated successfully" });
+                return Ok(new { success = true, message = "Section updated successfully", batchId = section.BatchId });
             }
             catch (Exception ex)
             {
@@ -1964,7 +2074,17 @@ namespace API.Controllers
                 if (!masters.Any())
                     return BadRequest(new { success = false, message = "No matching master sections found" });
 
-                int masterBatchId = masters.FirstOrDefault()?.BatchId ?? 1;
+                var distinctBatches = masters.Select(m => m.BatchId).Distinct().ToList();
+                if (distinctBatches.Count > 1)
+                {
+                    return BadRequest(new
+                    {
+                        success = false,
+                        message = "All selected master sections must belong to the same batch."
+                    });
+                }
+
+                int masterBatchId = distinctBatches.FirstOrDefault();
                 var distinctPaperIds = targetPaperIds.Distinct().ToList();
 
                 var targetPapers = await _context.Papers
@@ -1987,7 +2107,7 @@ namespace API.Controllers
                     }
                 }
 
-                if (request.TargetPaperIds != null && request.TargetPaperIds.Any() && targetPapers.Any())
+                if (targetPapers.Any())
                 {
                     var refPaper = targetPapers[0];
                     int masterTotalQuestions = masters.Sum(m => m.TotalQuestions > 0 ? m.TotalQuestions : Math.Max(1, m.EndQuestion - m.StartQuestion + 1));
@@ -2230,22 +2350,31 @@ namespace API.Controllers
                         .ThenBy(sm => sm.Id)
                         .ToListAsync();
 
-                    int sumQuestions = masterSections.Sum(sm => sm.TotalQuestions);
+                    var distinctMasterBatches = masterSections.Select(sm => sm.BatchId).Distinct().ToList();
+                    if (distinctMasterBatches.Count > 1)
+                    {
+                        return BadRequest(new {
+                            success = false,
+                            message = "Selected master sections must belong to the same batch."
+                        });
+                    }
+
+                    int sumQuestions = masterSections.Sum(sm => sm.TotalQuestions > 0 ? sm.TotalQuestions : Math.Max(1, sm.EndQuestion - sm.StartQuestion + 1));
                     decimal sumMarks = masterSections.Sum(sm => sm.TotalMarks);
 
                     if (paper.TotalQuestions > 0 && sumQuestions != paper.TotalQuestions)
                     {
                         return BadRequest(new { 
                             success = false, 
-                            message = $"Incorrect configuration: Selected master sections have a total of {sumQuestions} questions. Total Questions must be {sumQuestions} only." 
+                            message = $"Selected batch has {sumQuestions} questions, but paper requires {paper.TotalQuestions} questions." 
                         });
                     }
 
-                    if (paper.MaxMarks > 0 && sumMarks > paper.MaxMarks)
+                    if (paper.MaxMarks > 0 && Math.Abs(sumMarks - paper.MaxMarks) > 0.01m)
                     {
                         return BadRequest(new { 
                             success = false, 
-                            message = $"Selected sections total marks ({sumMarks}) exceeds paper max marks limit ({paper.MaxMarks})." 
+                            message = $"Selected batch has {sumMarks} marks, but paper requires {paper.MaxMarks} max marks." 
                         });
                     }
                 }

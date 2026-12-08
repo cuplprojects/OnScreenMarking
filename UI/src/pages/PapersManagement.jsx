@@ -65,6 +65,43 @@ const getSecTotalMarks = (s) => {
   return 0;
 };
 
+const getBatchSummaryHeadline = (bSections = []) => {
+  const sorted = [...(bSections || [])].sort((a, b) => {
+    const diff = (parseInt(a.startQuestion, 10) || 0) - (parseInt(b.startQuestion, 10) || 0);
+    return diff !== 0 ? diff : (a.name || '').localeCompare(b.name || '');
+  });
+
+  return sorted.map((s) => {
+    const qCount = getSecQuestionsCount(s);
+    const totalM = getSecTotalMarks(s);
+    const maxAttempt = parseInt(s?.maxQuestionsToAttempt, 10) || qCount;
+    const qs = Array.isArray(s?.questions) ? s.questions : [];
+    const secShort = s.name || 'Section';
+
+    const distinctPartQNos = new Set();
+    const groupsSet = new Set();
+    qs.forEach((q) => {
+      const qNo = String(q.questionNo || '').trim();
+      const partVal = q.part ? String(q.part).trim() : '';
+      if (partVal && partVal.toLowerCase() !== 'part' && qNo) {
+        distinctPartQNos.add(qNo);
+      }
+      const gCode = q.optionalGroupCode ? String(q.optionalGroupCode).trim().toUpperCase() : '';
+      if (gCode) groupsSet.add(gCode);
+    });
+
+    const hasParts = distinctPartQNos.size > 0 || (qs.length > qCount && qCount > 0);
+    const hasAttemptLimit = maxAttempt > 0 && qCount > 0 && maxAttempt < qCount;
+    const qPart = hasAttemptLimit
+      ? `Any ${maxAttempt}/${qCount}`
+      : hasParts
+        ? `${qCount}Q/${qs.length}pts`
+        : `${qCount}Q`;
+    const gSuffix = groupsSet.size > 0 ? ` • ${groupsSet.size}G` : '';
+    return `${secShort} (${qPart}${gSuffix} • ${totalM}m)`;
+  }).join(', ');
+};
+
 const SubjectMultiSelect = ({ subjects, selectedSubjects, toggleSubject }) => {
   const [isOpen, setIsOpen] = useState(false);
   const wrapperRef = useRef(null);
@@ -877,13 +914,17 @@ export default function PapersManagement({ isTab = false }) {
       return message.error("Max Marks must be greater than 0");
     }
 
-    // Check that Total Questions matches the sum of selected Master Sections' questions
-    if (selectedMasterSectionIds && selectedMasterSectionIds.length > 0) {
-      const selectedMasters = safeSectionMasters.filter(m => selectedMasterSectionIds.includes(m.id));
-      const masterTotalQuestions = selectedMasters.reduce((sum, m) => sum + (parseInt(m.totalQuestions, 10) || 0), 0);
-      if (totalQ !== masterTotalQuestions) {
+    // Strictly validate that selected Master Sections / Batch match BOTH Total Questions and Max Marks
+    const selectedMastersForCheck = (selectedMasterSectionIds && selectedMasterSectionIds.length > 0)
+      ? safeSectionMasters.filter(m => selectedMasterSectionIds.includes(m.id))
+      : (formData.batchId ? safeSectionMasters.filter(m => Number(m.batchId) === Number(formData.batchId)) : []);
+
+    if (selectedMastersForCheck.length > 0) {
+      const masterTotalQuestions = selectedMastersForCheck.reduce((sum, m) => sum + getSecQuestionsCount(m), 0);
+      const masterTotalMarks = selectedMastersForCheck.reduce((sum, m) => sum + getSecTotalMarks(m), 0);
+      if (totalQ !== masterTotalQuestions || Math.abs(maxM - masterTotalMarks) > 0.01) {
         return message.error(
-          `Incorrect Configuration: Selected master sections have a total of ${masterTotalQuestions} questions. Total Questions must be ${masterTotalQuestions} only.`
+          `Incorrect Configuration: Selected batch has ${masterTotalQuestions} questions and ${masterTotalMarks} marks, but paper is set to ${totalQ} questions and ${maxM} marks. Both must match.`
         );
       }
     }
@@ -1376,9 +1417,9 @@ export default function PapersManagement({ isTab = false }) {
         questionPaperPdfUrl: effectiveQpUrl,
         batchId: isConfigured ? paperBatchId : null,
       });
-      if (fullPaper.subjectIds && fullPaper.subjectIds.length > 0) {
+      if (Array.isArray(fullPaper.subjectIds)) {
         setSelectedSubjects(fullPaper.subjectIds);
-      } else if (paper.subjectIds && paper.subjectIds.length > 0) {
+      } else if (Array.isArray(paper.subjectIds) && paper.subjectIds.length > 0) {
         setSelectedSubjects(paper.subjectIds);
       } else if (fullPaper.subjectPapers && fullPaper.subjectPapers.length > 0) {
         setSelectedSubjects(fullPaper.subjectPapers.map(sp => sp.subjectId));
@@ -1387,14 +1428,7 @@ export default function PapersManagement({ isTab = false }) {
       } else if (fullPaper.subjectId) {
         setSelectedSubjects([fullPaper.subjectId]);
       } else {
-        try {
-          const paperSubjects = await paperService.getPaperSubjects(paper.paperId);
-          if (paperSubjects && paperSubjects.length > 0) {
-            setSelectedSubjects(paperSubjects.map(s => s.subjectId));
-          }
-        } catch (e) {
-          console.error("Failed to fetch paper subjects", e);
-        }
+        setSelectedSubjects([]);
       }
 
       let currentMasterList = safeSectionMasters;
@@ -4998,17 +5032,24 @@ export default function PapersManagement({ isTab = false }) {
                                             <span className="font-extrabold text-xs px-2.5 py-1 rounded-lg bg-teal-700 text-white shadow-2xs">
                                               Batch {bId}
                                             </span>
-                                            <div className="flex-1">
-                                              <span className="font-bold text-xs text-gray-900 block">
-                                                {bSections.map(s => s.name).join(", ")}
-                                              </span>
-                                              <span className="text-[11px] text-gray-500 font-medium flex items-center gap-1.5 mt-0.5">
-                                                <span>{bSections.length} Sections</span>
-                                                <span>&bull;</span>
-                                                <span>{bTotalQ} Questions</span>
-                                                <span>&bull;</span>
-                                                <span>{bTotalM} Marks</span>
-                                              </span>
+                                            <div className="flex-1 min-w-0">
+                                              {(() => {
+                                                const headline = getBatchSummaryHeadline(bSections);
+                                                return (
+                                                  <>
+                                                    <span className="font-bold text-xs text-gray-900 block">
+                                                      {headline || bSections.map(s => s.name).join(", ")}
+                                                    </span>
+                                                    <span className="text-[11px] text-gray-500 font-medium flex items-center gap-1.5 mt-0.5">
+                                                      <span>{bSections.length} Sections</span>
+                                                      <span>&bull;</span>
+                                                      <span>{bTotalQ} Questions</span>
+                                                      <span>&bull;</span>
+                                                      <span>{bTotalM} Marks</span>
+                                                    </span>
+                                                  </>
+                                                );
+                                              })()}
                                             </div>
                                           </div>
 
@@ -6277,18 +6318,19 @@ export default function PapersManagement({ isTab = false }) {
                                           const bSecs = batchMap[activeSelectedBatchId] || safeSectionMasters.filter(sm => sm.batchId === activeSelectedBatchId) || [];
                                           const bTotalQ = bSecs.reduce((sum, s) => sum + getSecQuestionsCount(s), 0);
                                           const bTotalM = bSecs.reduce((sum, s) => sum + getSecTotalMarks(s), 0);
+                                          const headline = getBatchSummaryHeadline(bSecs);
                                           return (
                                             <div className="flex items-center justify-between gap-2 flex-1 min-w-0">
-                                              <div className="flex items-center gap-2 min-w-0">
+                                              <div className="flex items-center gap-2 min-w-0 flex-1">
                                                 <span className="font-extrabold text-xs px-2.5 py-1 rounded-lg bg-teal-700 text-white shadow-2xs shrink-0">
                                                   Batch {activeSelectedBatchId}
                                                 </span>
-                                                <div className="min-w-0">
+                                                <div className="min-w-0 flex-1">
                                                   <span
                                                     className="font-bold text-xs text-gray-900 truncate block"
-                                                    title={bSecs.map(s => `${s.name} (${getSecTotalMarks(s)} Marks)`).join(", ")}
+                                                    title={headline}
                                                   >
-                                                    {bSecs.map(s => `${s.name} (${getSecTotalMarks(s)} Marks)`).join(", ")}
+                                                    {headline}
                                                   </span>
                                                 </div>
                                               </div>
@@ -6322,7 +6364,7 @@ export default function PapersManagement({ isTab = false }) {
 
                                       {/* Dropdown Menu (Floating Overlay so Drawer Height Never Shifts) */}
                                       {isBatchDropdownOpen && !isReadOnlyPreview && !isSectionBatchLocked && (
-                                        <div className="absolute left-0 right-0 bottom-full mb-1.5 bg-white border border-teal-200/80 rounded-xl shadow-xl z-50 p-2 space-y-1.5 max-h-52 overflow-y-auto custom-scrollbar animate-in fade-in duration-150">
+                                        <div className="absolute left-0 right-0 bottom-full mb-1.5 bg-white border border-teal-200/80 rounded-xl shadow-xl z-50 p-2 space-y-1.5 max-h-60 overflow-y-auto custom-scrollbar animate-in fade-in duration-150">
                                           <div className="px-2 py-1 flex items-center justify-between text-[11px] font-bold text-gray-500 border-b border-gray-100">
                                             <span className="uppercase tracking-wider">Available Batches ({availableBatches.length})</span>
                                           </div>
@@ -6337,6 +6379,7 @@ export default function PapersManagement({ isTab = false }) {
                                               const bTotalQ = bSections.reduce((sum, s) => sum + getSecQuestionsCount(s), 0);
                                               const bTotalM = bSections.reduce((sum, s) => sum + getSecTotalMarks(s), 0);
                                               const isSelected = activeSelectedBatchId === bId;
+                                              const headline = getBatchSummaryHeadline(bSections);
 
                                               const handleSelectThisBatch = () => {
                                                 if (isSectionBatchLocked && bId !== Number(editingPaper?.batchId)) {
@@ -6382,9 +6425,9 @@ export default function PapersManagement({ isTab = false }) {
                                                     </span>
                                                     <span
                                                       className="font-bold text-xs text-gray-900 truncate"
-                                                      title={bSections.map(s => `${s.name} (${getSecTotalMarks(s)} Marks)`).join(", ")}
+                                                      title={headline}
                                                     >
-                                                      {bSections.map(s => `${s.name} (${getSecTotalMarks(s)} Marks)`).join(", ")}
+                                                      {headline}
                                                     </span>
                                                   </div>
 
