@@ -10,6 +10,8 @@ const handleResponse = async (response, options = {}) => {
   if (response.status === 401) {
     if (!options.ignoreAuthRedirect && 
         !window.location.pathname.includes('/login') && 
+        !window.location.pathname.includes('/register') &&
+        !window.location.pathname.includes('/forgot-password') &&
         !window.location.pathname.includes('/accept-invitation') &&
         !window.location.pathname.includes('/student-portal')) {
       window.location.href = '/login';
