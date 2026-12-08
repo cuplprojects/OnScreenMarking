@@ -34,8 +34,9 @@ const handleResponse = async (response, options = {}) => {
 
   if (!response.ok) {
     let errorMessage = `HTTP error! status: ${response.status}`;
+    let errorObj = null;
     try {
-      const errorObj = await response.json();
+      errorObj = await response.json();
       errorMessage = errorObj?.message || errorMessage;
     } catch (e) {
       try {
@@ -48,7 +49,11 @@ const handleResponse = async (response, options = {}) => {
     if (!options.hideErrorToast) {
       message.error(errorMessage);
     }
-    throw new Error(errorMessage);
+    const err = new Error(errorMessage);
+    err.status = response.status;
+    err.data = errorObj;
+    err.response = { status: response.status, data: errorObj };
+    throw err;
   }
   
   if (options.responseType === 'blob') {

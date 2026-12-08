@@ -734,6 +734,60 @@ namespace API.Controllers
             }
         }
 
+        [HttpGet("{id}/subjects")]
+        public async Task<IActionResult> GetPaperSubjects(int id)
+        {
+            var paperExists = await _context.Papers.AnyAsync(p => p.PaperId == id);
+            if (!paperExists)
+                return NotFound(new { success = false, message = "Paper not found" });
+
+            var subjects = await _context.SubjectPapers
+                .Where(sp => sp.PaperId == id)
+                .Select(sp => new
+                {
+                    subjectId = sp.SubjectId,
+                    subName = sp.Subject.SubName,
+                    subCode = sp.Subject.SubCode
+                })
+                .ToListAsync();
+
+            return Ok(subjects);
+        }
+
+        private async Task<(string? ErrorMessage, int? ResolvedBatchId)> ValidatePaperBatchMatchAsync(
+            int totalQuestions,
+            decimal maxMarks,
+            List<int>? masterSectionIds,
+            int? batchId)
+        {
+            bool hasMasterIds = masterSectionIds != null && masterSectionIds.Any();
+            bool hasBatchId = batchId.HasValue && batchId.Value > 0;
+            if (!hasMasterIds && !hasBatchId)
+                return (null, null);
+
+            List<SectionMaster> mappedSections = hasMasterIds
+                ? await _context.SectionMasters.Where(sm => masterSectionIds!.Contains(sm.Id)).ToListAsync()
+                : await _context.SectionMasters.Where(sm => sm.BatchId == batchId!.Value).ToListAsync();
+
+            if (!mappedSections.Any())
+                return (null, hasBatchId ? batchId : null);
+
+            if (mappedSections.Select(sm => sm.BatchId).Distinct().Count() > 1)
+                return ("Selected master sections must belong to the same batch.", null);
+
+            int resolvedBatchId = mappedSections[0].BatchId;
+            int sumQuestions = mappedSections.Sum(sm => sm.TotalQuestions > 0 ? sm.TotalQuestions : Math.Max(1, sm.EndQuestion - sm.StartQuestion + 1));
+            decimal sumMarks = mappedSections.Sum(sm => sm.TotalMarks);
+
+            if (totalQuestions > 0 && sumQuestions != totalQuestions)
+                return ($"Selected batch has {sumQuestions} questions, but paper requires {totalQuestions} questions.", resolvedBatchId);
+
+            if (maxMarks > 0 && Math.Abs(sumMarks - maxMarks) > 0.01m)
+                return ($"Selected batch has {sumMarks} marks, but paper requires {maxMarks} max marks.", resolvedBatchId);
+
+            return (null, resolvedBatchId);
+        }
+
         [HttpPost]
         [RequirePermission("CREATE_PAPER")]
         public async Task<ActionResult<PaperDto>> CreatePaper(
@@ -854,34 +908,15 @@ namespace API.Controllers
                 paperDto.PaperCode = trimmedCode;
                 paperDto.PaperName = trimmedName;
 
-                // If master sections provided, validate that their total questions matches paper total questions
-                if (paperDto.MasterSectionIds != null && paperDto.MasterSectionIds.Any())
+                // Validate that selected master sections / batch match paper TotalQuestions and MaxMarks
+                var (batchMatchErr, _) = await ValidatePaperBatchMatchAsync(
+                    paperDto.TotalQuestions,
+                    paperDto.MaxMarks,
+                    paperDto.MasterSectionIds,
+                    paperDto.BatchId);
+                if (batchMatchErr != null)
                 {
-                    var mappedSections = await _context.SectionMasters
-                        .Where(sm => paperDto.MasterSectionIds.Contains(sm.Id))
-                        .ToListAsync();
-
-                    if (mappedSections.Any())
-                    {
-                        int sumQuestions = mappedSections.Sum(sm => sm.TotalQuestions);
-                        decimal sumMarks = mappedSections.Sum(sm => sm.TotalMarks);
-
-                        if (paperDto.TotalQuestions > 0 && sumQuestions != paperDto.TotalQuestions)
-                        {
-                            return BadRequest(new { 
-                                success = false, 
-                                message = $"Incorrect configuration: Selected master sections have a total of {sumQuestions} questions. Total Questions must be {sumQuestions} only." 
-                            });
-                        }
-
-                        if (paperDto.MaxMarks > 0 && sumMarks > paperDto.MaxMarks)
-                        {
-                            return BadRequest(new { 
-                                success = false, 
-                                message = $"Cannot set max marks to {paperDto.MaxMarks}. Selected master sections require {sumMarks} marks." 
-                            });
-                        }
-                    }
+                    return BadRequest(new { success = false, message = batchMatchErr });
                 }
 
                 var paper = new Paper
@@ -1177,38 +1212,21 @@ namespace API.Controllers
                     ? paperDto.BatchId.Value
                     : (int?)null;
 
-                // Validate if TotalQuestions or MaxMarks conflicts with mapped master sections
-                if (paperDto.MasterSectionIds != null && paperDto.MasterSectionIds.Any())
+                // Validate if TotalQuestions or MaxMarks conflicts with mapped master sections or resolved batch
+                if ((paperDto.MasterSectionIds != null && paperDto.MasterSectionIds.Any()) || (resolvedNewBatchId.HasValue && !paperDto.ClearSections))
                 {
-                    var mappedSections = await _context.SectionMasters
-                        .Where(sm => paperDto.MasterSectionIds.Contains(sm.Id))
-                        .ToListAsync();
-
-                    if (mappedSections.Any())
+                    var (batchMatchErr, matchedBatchId) = await ValidatePaperBatchMatchAsync(
+                        paperDto.TotalQuestions,
+                        paperDto.MaxMarks,
+                        paperDto.MasterSectionIds,
+                        paperDto.ClearSections ? null : resolvedNewBatchId);
+                    if (batchMatchErr != null)
                     {
-                        if (!resolvedNewBatchId.HasValue && mappedSections[0].BatchId > 0)
-                        {
-                            resolvedNewBatchId = mappedSections[0].BatchId;
-                        }
-
-                        int sumQuestions = mappedSections.Sum(sm => sm.TotalQuestions);
-                        decimal sumMarks = mappedSections.Sum(sm => sm.TotalMarks);
-
-                        if (paperDto.TotalQuestions > 0 && sumQuestions != paperDto.TotalQuestions)
-                        {
-                            return BadRequest(new { 
-                                success = false, 
-                                message = $"Incorrect configuration: Selected master sections have a total of {sumQuestions} questions. Total Questions must be {sumQuestions} only." 
-                            });
-                        }
-
-                        if (paperDto.MaxMarks > 0 && sumMarks > paperDto.MaxMarks)
-                        {
-                            return BadRequest(new { 
-                                success = false, 
-                                message = $"Cannot set max marks to {paperDto.MaxMarks}. Mapped sections require at least {sumMarks} marks." 
-                            });
-                        }
+                        return BadRequest(new { success = false, message = batchMatchErr });
+                    }
+                    if (!resolvedNewBatchId.HasValue && matchedBatchId.HasValue && matchedBatchId.Value > 0)
+                    {
+                        resolvedNewBatchId = matchedBatchId.Value;
                     }
                 }
 
@@ -1922,9 +1940,9 @@ namespace API.Controllers
                             errors.Add($"Row {rowNo}: TotalQuestions ({totalQ}) must match Batch {batchId.Value} total questions ({sumQ}).");
                             continue;
                         }
-                        if (sumM > maxMarks)
+                        if (Math.Abs(sumM - maxMarks) > 0.01m)
                         {
-                            errors.Add($"Row {rowNo}: MaxMarks ({maxMarks}) cannot be less than Batch {batchId.Value} total marks ({sumM}).");
+                            errors.Add($"Row {rowNo}: MaxMarks ({maxMarks}) must match Batch {batchId.Value} total marks ({sumM}).");
                             continue;
                         }
                     }

@@ -78,7 +78,7 @@ const TabBar = () => {
       if (hasPermission('READ_MARKING')) {
 
       }
-      if (hasPermission('VIEW_REPORTS')) {
+      if (hasPermission('VIEW_REPORTS') && hasPermission('READ_PROJECT')) {
         links.push({ label: 'Reports',          path: '/reports',               icon: BarChart3 });
       }
     }

@@ -114,14 +114,16 @@ function ManagePaperSectionsModal({ isOpen, onClose, paper, masterSections = [],
   };
 
   const handleSave = async () => {
-    if (maxQuestions > 0 && totalQuestions > maxQuestions) {
-      message.error(`Total selected questions (${totalQuestions}) exceeds paper question limit (${maxQuestions}).`);
-      return;
-    }
+    if (selectedIds.length > 0) {
+      if (maxQuestions > 0 && totalQuestions !== maxQuestions) {
+        message.error(`Selected sections have ${totalQuestions} questions, but paper requires ${maxQuestions} questions.`);
+        return;
+      }
 
-    if (maxMarks > 0 && totalMarks > maxMarks) {
-      message.error(`Total selected marks (${totalMarks}) exceeds paper max marks limit (${maxMarks}).`);
-      return;
+      if (maxMarks > 0 && Math.abs(totalMarks - maxMarks) > 0.01) {
+        message.error(`Selected sections have ${totalMarks} marks, but paper requires ${maxMarks} max marks.`);
+        return;
+      }
     }
 
     try {
@@ -378,14 +380,16 @@ function MasterPaperModal({ isOpen, onClose, onSubmit, initialData = null, subje
       return;
     }
 
-    if (totalQ > 0 && currentTotalQuestions > totalQ) {
-      message.error(`Total selected section questions (${currentTotalQuestions}) exceeds paper total questions (${totalQ}).`);
-      return;
-    }
+    if (formData.masterSectionIds.length > 0) {
+      if (totalQ > 0 && currentTotalQuestions !== totalQ) {
+        message.error(`Selected sections have ${currentTotalQuestions} questions, but paper requires ${totalQ} questions.`);
+        return;
+      }
 
-    if (maxM > 0 && currentTotalMarks > maxM) {
-      message.error(`Total selected section marks (${currentTotalMarks}) exceeds paper max marks (${maxM}).`);
-      return;
+      if (maxM > 0 && Math.abs(currentTotalMarks - maxM) > 0.01) {
+        message.error(`Selected sections have ${currentTotalMarks} marks, but paper requires ${maxM} max marks.`);
+        return;
+      }
     }
 
     onSubmit({

@@ -193,43 +193,43 @@ function AppRoutes() {
           {/* Papers Management (Project Context) */}
           <Route 
             path="/admin/papers" 
-            element={hasPermission("READ_PAPER") ? <PapersManagement /> : isAuthenticated ? <Navigate to="/" replace /> : null} 
+            element={userType === 'admin' || (hasPermission("READ_PAPER") && hasPermission("READ_PROJECT")) ? <PapersManagement /> : isAuthenticated ? <Navigate to="/" replace /> : null} 
           />
           <Route 
             path="/papers" 
-            element={hasPermission("READ_PAPER") ? <PapersManagement /> : isAuthenticated ? <Navigate to="/" replace /> : null} 
+            element={userType === 'admin' || (hasPermission("READ_PAPER") && hasPermission("READ_PROJECT")) ? <PapersManagement /> : isAuthenticated ? <Navigate to="/" replace /> : null} 
           />
           <Route 
             path="/admin/import-papers-from-project" 
-            element={hasPermission("IMPORT_PAPERS") || hasPermission("CREATE_PAPER") ? <ImportPapers /> : isAuthenticated ? <Navigate to="/" replace /> : null} 
+            element={(userType === 'admin' || hasPermission("READ_PROJECT")) && (hasPermission("IMPORT_PAPERS") || hasPermission("CREATE_PAPER")) ? <ImportPapers /> : isAuthenticated ? <Navigate to="/" replace /> : null} 
           />
           <Route 
             path="/import-papers-from-project" 
-            element={hasPermission("IMPORT_PAPERS") || hasPermission("CREATE_PAPER") ? <ImportPapers /> : isAuthenticated ? <Navigate to="/" replace /> : null} 
+            element={(userType === 'admin' || hasPermission("READ_PROJECT")) && (hasPermission("IMPORT_PAPERS") || hasPermission("CREATE_PAPER")) ? <ImportPapers /> : isAuthenticated ? <Navigate to="/" replace /> : null} 
           />
           <Route 
             path="/admin/import-papers" 
-            element={hasPermission("IMPORT_PAPERS") || hasPermission("CREATE_PAPER") ? <ImportPapers /> : isAuthenticated ? <Navigate to="/" replace /> : null} 
+            element={(userType === 'admin' || hasPermission("READ_PROJECT")) && (hasPermission("IMPORT_PAPERS") || hasPermission("CREATE_PAPER")) ? <ImportPapers /> : isAuthenticated ? <Navigate to="/" replace /> : null} 
           />
           <Route 
             path="/import-papers" 
-            element={hasPermission("IMPORT_PAPERS") || hasPermission("CREATE_PAPER") ? <ImportPapers /> : isAuthenticated ? <Navigate to="/" replace /> : null} 
+            element={(userType === 'admin' || hasPermission("READ_PROJECT")) && (hasPermission("IMPORT_PAPERS") || hasPermission("CREATE_PAPER")) ? <ImportPapers /> : isAuthenticated ? <Navigate to="/" replace /> : null} 
           />
           <Route 
             path="/admin/import-question-papers" 
-            element={hasPermission("IMPORT_PAPERS") || hasPermission("UPDATE_PAPER") || hasPermission("CREATE_PAPER") ? <ImportQuestionPapers /> : isAuthenticated ? <Navigate to="/" replace /> : null} 
+            element={(userType === 'admin' || hasPermission("READ_PROJECT")) && (hasPermission("IMPORT_PAPERS") || hasPermission("UPDATE_PAPER") || hasPermission("CREATE_PAPER")) ? <ImportQuestionPapers /> : isAuthenticated ? <Navigate to="/" replace /> : null} 
           />
           <Route 
             path="/import-question-papers" 
-            element={hasPermission("IMPORT_PAPERS") || hasPermission("UPDATE_PAPER") || hasPermission("CREATE_PAPER") ? <ImportQuestionPapers /> : isAuthenticated ? <Navigate to="/" replace /> : null} 
+            element={(userType === 'admin' || hasPermission("READ_PROJECT")) && (hasPermission("IMPORT_PAPERS") || hasPermission("UPDATE_PAPER") || hasPermission("CREATE_PAPER")) ? <ImportQuestionPapers /> : isAuthenticated ? <Navigate to="/" replace /> : null} 
           />
           <Route 
             path="/admin/section-config" 
-            element={hasPermission("MANAGE_SECTIONS") || hasPermission("READ_PAPER") ? <SectionConfig /> : isAuthenticated ? <Navigate to="/" replace /> : null} 
+            element={hasPermission("MANAGE_SECTIONS") || (hasPermission("READ_PAPER") && hasPermission("READ_PROJECT")) ? <SectionConfig /> : isAuthenticated ? <Navigate to="/" replace /> : null} 
           />
           <Route 
             path="/section-config" 
-            element={hasPermission("MANAGE_SECTIONS") || hasPermission("READ_PAPER") ? <SectionConfig /> : isAuthenticated ? <Navigate to="/" replace /> : null} 
+            element={hasPermission("MANAGE_SECTIONS") || (hasPermission("READ_PAPER") && hasPermission("READ_PROJECT")) ? <SectionConfig /> : isAuthenticated ? <Navigate to="/" replace /> : null} 
           />
 
           {/* Dynamic Permissions Controlled Routes */}
@@ -306,11 +306,11 @@ function AppRoutes() {
           />
           <Route 
             path="/admin/reports" 
-            element={userType === 'admin' || userType === 'coordinator' || hasPermission("VIEW_REPORTS") ? <Reports /> : isAuthenticated ? <Navigate to="/" replace /> : null} 
+            element={userType === 'admin' || ((userType === 'coordinator' || hasPermission("VIEW_REPORTS")) && hasPermission("READ_PROJECT")) ? <Reports /> : isAuthenticated ? <Navigate to="/" replace /> : null} 
           />
           <Route 
             path="/reports" 
-            element={userType === 'admin' || userType === 'coordinator' || hasPermission("VIEW_REPORTS") ? <Reports /> : isAuthenticated ? <Navigate to="/" replace /> : null} 
+            element={userType === 'admin' || ((userType === 'coordinator' || hasPermission("VIEW_REPORTS")) && hasPermission("READ_PROJECT")) ? <Reports /> : isAuthenticated ? <Navigate to="/" replace /> : null} 
           />
           <Route 
             path="/settings" 

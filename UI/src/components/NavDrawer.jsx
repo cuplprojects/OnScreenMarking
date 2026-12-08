@@ -77,18 +77,20 @@ function useNavGroups(userType, hasPermission) {
     groups.push({ label: 'Academic Setup', items: academicItems });
   }
 
+  const canReadProjects = isAdmin || hasPermission('READ_PROJECT');
+
   // 3. Examination
   const examItems = [];
   if (hasPermission('READ_PROJECT') && !isAdmin) {
     examItems.push({ label: 'Projects', path: '/projects', icon: BookMarked });
   }
-  if (hasPermission('READ_PAPER')) {
+  if (hasPermission('READ_PAPER') && canReadProjects) {
     examItems.push({ label: 'Papers', path: papersPath, icon: FileText });
   }
-  if (hasPermission('IMPORT_PAPERS') || hasPermission('CREATE_PAPER')) {
+  if ((hasPermission('IMPORT_PAPERS') || hasPermission('CREATE_PAPER')) && canReadProjects) {
     examItems.push({ label: 'Import Papers from Project', path: importPapersPath, icon: Folder });
   }
-  if (hasPermission('IMPORT_PAPERS') || hasPermission('CREATE_PAPER') || hasPermission('UPDATE_PAPER')) {
+  if ((hasPermission('IMPORT_PAPERS') || hasPermission('CREATE_PAPER') || hasPermission('UPDATE_PAPER')) && canReadProjects) {
     examItems.push({ label: 'Bulk Import Q.P.', path: importQpPath, icon: Upload });
   }
   if (hasPermission('MANAGE_SECTIONS')) {
@@ -100,7 +102,7 @@ function useNavGroups(userType, hasPermission) {
   if (hasPermission('READ_SCRIPT')) {
     examItems.push({ label: 'Scripts', path: '/scripts', icon: FileText });
   }
-  if (isAdmin || isCoordinator || hasPermission('VIEW_REPORTS')) {
+  if (canReadProjects && (isAdmin || isCoordinator || hasPermission('VIEW_REPORTS'))) {
     const reportsPath = isAdmin ? '/admin/reports' : '/reports';
     examItems.push({ label: 'Reports', path: reportsPath, icon: BarChart3 });
   }
@@ -111,7 +113,9 @@ function useNavGroups(userType, hasPermission) {
   // 4. Operations
   const opsItems = [];
   if (hasPermission('READ_ALLOCATION')) {
-    opsItems.push({ label: 'Script Allocation', path: allocationPath, icon: Zap });
+    if (isAdmin || (isCoordinator && canReadProjects)) {
+      opsItems.push({ label: 'Script Allocation', path: allocationPath, icon: Zap });
+    }
     opsItems.push({ label: 'Paper Requests', path: isAdmin ? '/admin/paper-requests' : '/paper-requests', icon: FileCheck });
   }
   if (hasPermission('READ_USER')) {

@@ -10,17 +10,15 @@ const subscribe = (listener) => {
 
 const getDefaultDuration = (type, text) => {
   const len = text ? text.length : 0;
-  switch (type) {
-    case 'error':
-      return Math.max(6500, Math.min(15000, len * 60));
-    case 'warning':
-      return Math.max(6000, Math.min(15000, len * 60));
-    case 'info':
-      return Math.max(5000, Math.min(10000, len * 50));
-    case 'success':
-    default:
-      return Math.max(4000, Math.min(8000, len * 40));
+  
+  // Success messages auto-close
+  if (type === 'success') {
+    return Math.max(3000, Math.min(6000, len * 40));
   }
+  
+  // Error, warning, info stay on screen (no auto-close)
+  // but we still need a high duration for the timer logic
+  return 999999999;
 };
 
 const notify = (text, type = 'info', duration = null) => {
