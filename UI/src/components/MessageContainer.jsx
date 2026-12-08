@@ -7,38 +7,50 @@ function ToastItem({ toast, onRemove }) {
   const remainingTimeRef = useRef(toast.duration || 6000);
   const timerStartRef = useRef(Date.now());
   const timerIdRef = useRef(null);
+  const isSuccess = toast.type === 'success';
+  const shouldAutoClose = isSuccess;
 
   const startTimer = useCallback(() => {
+    if (!shouldAutoClose) return;
+    
     timerStartRef.current = Date.now();
     timerIdRef.current = setTimeout(() => {
       onRemove(toast.id);
     }, remainingTimeRef.current);
-  }, [toast.id, onRemove]);
+  }, [shouldAutoClose, toast.id, onRemove]);
 
   const pauseTimer = useCallback(() => {
     if (timerIdRef.current) {
       clearTimeout(timerIdRef.current);
       timerIdRef.current = null;
     }
-    const elapsed = Date.now() - timerStartRef.current;
-    remainingTimeRef.current = Math.max(1000, remainingTimeRef.current - elapsed);
-  }, []);
+    if (shouldAutoClose) {
+      const elapsed = Date.now() - timerStartRef.current;
+      remainingTimeRef.current = Math.max(1000, remainingTimeRef.current - elapsed);
+    }
+  }, [shouldAutoClose]);
 
   useEffect(() => {
-    startTimer();
-    return () => {
-      if (timerIdRef.current) clearTimeout(timerIdRef.current);
-    };
-  }, [startTimer]);
+    if (shouldAutoClose) {
+      startTimer();
+      return () => {
+        if (timerIdRef.current) clearTimeout(timerIdRef.current);
+      };
+    }
+  }, [shouldAutoClose, startTimer]);
 
   const handleMouseEnter = () => {
-    pauseTimer();
-    setIsPaused(true);
+    if (shouldAutoClose) {
+      pauseTimer();
+      setIsPaused(true);
+    }
   };
 
   const handleMouseLeave = () => {
-    setIsPaused(false);
-    startTimer();
+    if (shouldAutoClose) {
+      setIsPaused(false);
+      startTimer();
+    }
   };
 
   const getIcon = (type) => {
@@ -103,26 +115,45 @@ function ToastItem({ toast, onRemove }) {
         <X className="w-3.5 h-3.5" />
       </button>
 
-      {/* Progress bar indicating auto-close countdown (freezes when hovered) */}
-      <div className="absolute bottom-0 left-0 right-0 h-1 bg-black/5 overflow-hidden">
-        <div
-          className={`h-full ${getProgressColor(toast.type)}`}
-          style={{
-            animation: `toast-progress ${toast.duration || 6000}ms linear forwards`,
-            animationPlayState: isPaused ? 'paused' : 'running',
-          }}
-        />
-      </div>
+      {/* Progress bar indicating auto-close countdown (only for success messages) */}
+      {isSuccess && (
+        <div className="absolute bottom-0 left-0 right-0 h-1 bg-black/5 overflow-hidden">
+          <div
+            className={`h-full ${getProgressColor(toast.type)}`}
+            style={{
+              animation: `toast-progress ${toast.duration || 6000}ms linear forwards`,
+              animationPlayState: isPaused ? 'paused' : 'running',
+            }}
+          />
+        </div>
+      )}
     </div>
   );
 }
 
 export default function MessageContainer() {
   const [toasts, setToasts] = useState([]);
+  const toastsByGroupRef = useRef({});
 
   useEffect(() => {
     const unsubscribe = message.subscribe((toast) => {
-      setToasts((prev) => [...prev, toast]);
+      setToasts((prev) => {
+        const groupKey = toast.type;
+        
+        // For error, warning, info - remove previous message of same type
+        if (toast.type !== 'success') {
+          const previousToastId = toastsByGroupRef.current[groupKey];
+          const filtered = previousToastId 
+            ? prev.filter((t) => t.id !== previousToastId)
+            : prev;
+          
+          toastsByGroupRef.current[groupKey] = toast.id;
+          return [...filtered, toast];
+        }
+        
+        // For success, just add it (can have multiple)
+        return [...prev, toast];
+      });
     });
 
     return unsubscribe;
@@ -130,6 +161,12 @@ export default function MessageContainer() {
 
   const removeToast = useCallback((id) => {
     setToasts((prev) => prev.filter((t) => t.id !== id));
+    // Clean up the ref
+    for (const key in toastsByGroupRef.current) {
+      if (toastsByGroupRef.current[key] === id) {
+        delete toastsByGroupRef.current[key];
+      }
+    }
   }, []);
 
   return (

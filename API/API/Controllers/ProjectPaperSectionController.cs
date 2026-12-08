@@ -1066,9 +1066,29 @@ namespace API.Controllers
                 if (!masters.Any())
                     return BadRequest(new { success = false, message = "No matching master sections found" });
 
-                // All selected masters should ideally share the same BatchId.
-                // Use the first master's BatchId as the canonical batch for this paper.
-                int batchId = masters.First().BatchId;
+                var distinctBatches = masters.Select(m => m.BatchId).Distinct().ToList();
+                if (distinctBatches.Count > 1)
+                    return BadRequest(new { success = false, message = "All selected master sections must belong to the same batch." });
+
+                // Validate that imported batch totals match paper TotalQuestions and MaxMarks
+                var targetPaper = projectPaper.Paper ?? await _context.Papers.FindAsync(projectPaper.PaperId);
+                if (targetPaper != null)
+                {
+                    int masterTotalQ = masters.Sum(m => m.TotalQuestions > 0 ? m.TotalQuestions : Math.Max(1, m.EndQuestion - m.StartQuestion + 1));
+                    decimal masterTotalM = masters.Sum(m => m.TotalMarks);
+
+                    if ((targetPaper.TotalQuestions > 0 && masterTotalQ != targetPaper.TotalQuestions) ||
+                        (targetPaper.MaxMarks > 0 && Math.Abs(masterTotalM - targetPaper.MaxMarks) > 0.01m))
+                    {
+                        return BadRequest(new
+                        {
+                            success = false,
+                            message = $"Selected batch ({masterTotalQ} Qs, {masterTotalM} Marks) does not match paper configuration ({targetPaper.TotalQuestions} Qs, {targetPaper.MaxMarks} Marks)."
+                        });
+                    }
+                }
+
+                int batchId = distinctBatches.First();
 
                 if (projectPaper.BatchId != batchId || projectPaper.IsSectionConfigured || request.OverwriteExisting)
                 {

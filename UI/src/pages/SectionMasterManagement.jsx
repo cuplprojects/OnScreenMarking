@@ -223,15 +223,15 @@ export default function SectionMasterManagement() {
       const sortedCQ = [...cQuestions].sort((a, b) => {
         const na = parseQNo(a.questionNo);
         const nb = parseQNo(b.questionNo);
-        if (typeof na === 'number' && typeof nb === 'number') return na - nb;
-        return String(na).localeCompare(String(nb));
+        const qCmp = (typeof na === 'number' && typeof nb === 'number') ? na - nb : String(na).localeCompare(String(nb));
+        return qCmp !== 0 ? qCmp : (a.part || '').trim().localeCompare((b.part || '').trim());
       });
 
       const sortedEQ = [...eQuestions].sort((a, b) => {
         const na = parseQNo(a.questionNo);
         const nb = parseQNo(b.questionNo);
-        if (typeof na === 'number' && typeof nb === 'number') return na - nb;
-        return String(na).localeCompare(String(nb));
+        const qCmp = (typeof na === 'number' && typeof nb === 'number') ? na - nb : String(na).localeCompare(String(nb));
+        return qCmp !== 0 ? qCmp : (a.part || '').trim().localeCompare((b.part || '').trim());
       });
 
       for (let qIdx = 0; qIdx < sortedCQ.length; qIdx++) {
@@ -308,12 +308,58 @@ export default function SectionMasterManagement() {
     return null;
   }, [allBatchesMap, checkBatchesIdentical]);
 
-  // Real-time matched existing batch ID for the modal
+  // Real-time matched existing batch ID for the modal (checked in both Create and Edit modes)
   const matchedExistingBatchId = useMemo(() => {
     if (!showCreateBatchModal || !newBatchSections || newBatchSections.length === 0) return null;
-    if (modalBatchId > 0) return null;
-    return findMatchingBatch(newBatchSections, modalBatchId > 0 ? modalBatchId : null);
-  }, [showCreateBatchModal, newBatchSections, findMatchingBatch, modalBatchId]);
+    return findMatchingBatch(newBatchSections, null);
+  }, [showCreateBatchModal, newBatchSections, findMatchingBatch]);
+
+  // Calculate effective marks of a section:
+  // - Compulsory (ungrouped, non-optional) questions count once per distinct question (summing parts)
+  // - Questions sharing an optionalGroupCode count ONCE per group (max distinct-question total in that group)
+  // - Standalone optional questions (isOptional without group code) count up to remaining maxQuestionsToAttempt slots
+  const getSectionEffectiveMarks = (sec) => {
+    const qs = sec?.questions || [];
+    if (qs.length === 0) return 0;
+
+    const groupedByCode = {};
+    const compulsoryByQNo = {};
+    const standaloneOptByQNo = {};
+
+    qs.forEach((q, idx) => {
+      const qKey = String(q.questionNo || '').trim().toUpperCase() || `__ROW_${idx}`;
+      const marks = parseFloat(q.marks) || 0;
+      const groupCode = (q.optionalGroupCode || '').trim().toUpperCase();
+
+      if (groupCode) {
+        if (!groupedByCode[groupCode]) groupedByCode[groupCode] = {};
+        groupedByCode[groupCode][qKey] = (groupedByCode[groupCode][qKey] || 0) + marks;
+      } else if (q.isOptional) {
+        standaloneOptByQNo[qKey] = (standaloneOptByQNo[qKey] || 0) + marks;
+      } else {
+        compulsoryByQNo[qKey] = (compulsoryByQNo[qKey] || 0) + marks;
+      }
+    });
+
+    const compulsoryTotals = Object.values(compulsoryByQNo);
+    const groupTotals = Object.values(groupedByCode).map(qMap => Math.max(...Object.values(qMap)));
+    const standaloneTotals = Object.values(standaloneOptByQNo).sort((a, b) => b - a);
+
+    const compulsorySum = compulsoryTotals.reduce((s, m) => s + m, 0);
+    const groupSum = groupTotals.reduce((s, m) => s + m, 0);
+
+    let standaloneSum = 0;
+    if (standaloneTotals.length > 0) {
+      const maxAttempt = parseInt(sec?.maxQuestionsToAttempt, 10);
+      const fixedUnitsCount = compulsoryTotals.length + groupTotals.length;
+      const allowedStandaloneSlots = maxAttempt > 0
+        ? Math.max(0, maxAttempt - fixedUnitsCount)
+        : standaloneTotals.length;
+      standaloneSum = standaloneTotals.slice(0, allowedStandaloneSlots).reduce((s, m) => s + m, 0);
+    }
+
+    return parseFloat((compulsorySum + groupSum + standaloneSum).toFixed(2));
+  };
 
   // Update a field in the active section
   const updateSection = (idx, field, value) => {
@@ -915,11 +961,29 @@ export default function SectionMasterManagement() {
         }
       }
 
+      // 9. Prevent sum of question marks from exceeding section Total Marks
+      const negativeMarksQ = sec.questions.find(q => (parseFloat(q.marks) || 0) < 0);
+      if (negativeMarksQ) {
+        message.error(`Question Q${negativeMarksQ.questionNo} in '${secName}' cannot have negative marks`);
+        setActiveSectionIdx(idx);
+        return;
+      }
+
+      const secTotalMarks = parseFloat(sec.totalMarks) || 0;
+      const secEffectiveMarks = getSectionEffectiveMarks(sec);
+      if (secEffectiveMarks > secTotalMarks + 0.01) {
+        message.error(
+          `In '${secName}', effective question marks (${secEffectiveMarks}) exceed section Total Marks (${secTotalMarks}). Adjust question marks or optional groups.`
+        );
+        setActiveSectionIdx(idx);
+        return;
+      }
+
 
     }
 
-    // Check if an identical batch already exists (excluding current batch being edited)
-    const matchedBatchId = findMatchingBatch(newBatchSections, modalBatchId > 0 ? modalBatchId : null);
+    // Check if an identical batch already exists across all existing batches (in both Create and Edit modes)
+    const matchedBatchId = findMatchingBatch(newBatchSections, null);
     if (matchedBatchId) {
       const msg = `Same section configuration batch already exists (Batch ${matchedBatchId})`;
       message.warning(msg, 6000);
@@ -984,21 +1048,7 @@ export default function SectionMasterManagement() {
           setNewBatchSaving(false);
           return;
         }
-
-        console.warn('Batch create endpoint failed, falling back to sequential create:', batchErr);
-        // Fallback: sequential create with shared batchId
-        let assignedBatchId = 0;
-        for (let i = 0; i < batchPayload.sections.length; i++) {
-          const sec = batchPayload.sections[i];
-          const res = await sectionService.createSectionMaster({
-            ...sec,
-            batchId: assignedBatchId,
-          });
-          if (i === 0 && (res?.batchId || res?.master?.batchId)) {
-            assignedBatchId = res.batchId || res.master.batchId;
-            newBatchId = assignedBatchId;
-          }
-        }
+        throw batchErr;
       }
 
       if (modalBatchId > 0) {
@@ -1348,11 +1398,11 @@ export default function SectionMasterManagement() {
 
       {/* ── Create / Edit Batch Modal (Tabbed UI with full validations) ── */}
       {showCreateBatchModal && (
-        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-3 md:p-6" onClick={(e) => { if (e.target === e.currentTarget) handleCloseBatchModal(); }}>
+        <div className="fixed inset-0 z-[70] bg-black/50 flex items-center justify-center p-3 md:p-6" onClick={(e) => { if (e.target === e.currentTarget) handleCloseBatchModal(); }}>
           <div className="bg-white rounded-2xl shadow-2xl w-full max-w-5xl max-h-[92vh] flex flex-col overflow-hidden border border-gray-150">
 
             {/* Modal Header */}
-            <div className="px-6 py-4 border-b border-teal-200 flex items-center justify-between bg-gradient-to-r from-teal-50 to-teal-100/50 shrink-0">
+            <div className="px-6 py-4 border-b border-teal-200 flex items-center justify-between bg-teal-50/70 shrink-0">
               <div>
                 <h2 className="font-black text-gray-900 text-lg">
                   {modalBatchId > 0 ? `Edit Batch ${modalBatchId} Sections` : 'Create New Batch Sections'}
@@ -1371,6 +1421,64 @@ export default function SectionMasterManagement() {
                 <X size={18} />
               </button>
             </div>
+
+            {/* Inline Section Marks Overflow / Matching Batch Banner */}
+            {(() => {
+              const overflowIdx = newBatchSections.findIndex(sec => getSectionEffectiveMarks(sec) > (parseFloat(sec.totalMarks) || 0) + 0.01);
+              if (overflowIdx !== -1) {
+                const overflowSec = newBatchSections[overflowIdx];
+                const qSum = getSectionEffectiveMarks(overflowSec);
+                const secMax = parseFloat(overflowSec.totalMarks) || 0;
+                return (
+                  <div className="px-6 py-2 bg-rose-50 border-b border-rose-200 flex items-center justify-between gap-3 text-xs font-semibold text-rose-800 shrink-0">
+                    <div className="flex items-center gap-2">
+                      <AlertCircle size={15} className="text-rose-500 shrink-0" />
+                      <span>
+                        In <strong>{overflowSec.name || `Section ${overflowIdx + 1}`}</strong>, effective question marks (<strong>{qSum}</strong>) exceed section Total Marks (<strong>{secMax}</strong>). Adjust question marks to continue.
+                      </span>
+                    </div>
+                    {activeSectionIdx !== overflowIdx && (
+                      <button
+                        type="button"
+                        onClick={() => setActiveSectionIdx(overflowIdx)}
+                        className="px-2.5 py-1 bg-white hover:bg-rose-100 text-rose-700 border border-rose-300 rounded-lg text-[11px] font-bold transition-all cursor-pointer shrink-0"
+                      >
+                        View Section
+                      </button>
+                    )}
+                  </div>
+                );
+              }
+
+              if (matchedExistingBatchId) {
+                return (
+                  <div className="px-6 py-2 bg-amber-50 border-b border-amber-200 flex items-center justify-between gap-3 shrink-0">
+                    <div className="flex items-center gap-2 text-xs font-semibold text-amber-900">
+                      <AlertCircle size={15} className="text-amber-600 shrink-0" />
+                      <span>
+                        This configuration matches existing <strong className="text-teal-800 font-black">Batch {matchedExistingBatchId}</strong>. Update sections, questions, or marks to create a new batch.
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const targetId = matchedExistingBatchId;
+                        setShowCreateBatchModal(false);
+                        setNewBatchSections([]);
+                        setModalBatchId(0);
+                        setPreviewBatchId(targetId);
+                      }}
+                      className="flex items-center gap-1.5 px-3 py-1 bg-white hover:bg-amber-100 text-teal-800 border border-amber-300 rounded-lg text-[11px] font-bold transition-all cursor-pointer shrink-0 shadow-2xs"
+                    >
+                      <Eye size={13} />
+                      Preview Batch {matchedExistingBatchId}
+                    </button>
+                  </div>
+                );
+              }
+
+              return null;
+            })()}
 
             {/* Modal Body */}
             <div className="flex flex-1 overflow-hidden">
@@ -1504,6 +1612,30 @@ export default function SectionMasterManagement() {
                                 : `QUESTIONS (${distinctQ})`;
                             })()}
                           </label>
+
+                          {/* Live Section Effective Question Marks vs Section Total Marks */}
+                          {(() => {
+                            const activeSec = newBatchSections[activeSectionIdx];
+                            const qSum = getSectionEffectiveMarks(activeSec);
+                            const secMax = parseFloat(activeSec?.totalMarks) || 0;
+                            const isOverflow = qSum > secMax + 0.01;
+                            const isExact = Math.abs(qSum - secMax) <= 0.01;
+                            const hasGroupedOrOpt = (activeSec?.questions || []).some(q => Boolean(q.isOptional || (q.optionalGroupCode && q.optionalGroupCode.trim())));
+                            return (
+                              <span
+                                title={hasGroupedOrOpt ? 'Optional groups are counted once per group; standalone optional questions count up to Max Attempt' : 'Sum of all question marks in this section'}
+                                className={`px-2 py-0.5 rounded-md text-[11px] font-bold border ${
+                                  isOverflow
+                                    ? 'bg-rose-50 text-rose-700 border-rose-300'
+                                    : isExact
+                                      ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                      : 'bg-amber-50 text-amber-800 border-amber-200'
+                                }`}
+                              >
+                                {hasGroupedOrOpt ? 'Effective Marks' : 'Questions Sum'}: {qSum} / {secMax}m
+                              </span>
+                            );
+                          })()}
 
                           {/* Universal Question Type Selector: selects question type for ALL questions in this section */}
                           {newBatchSections[activeSectionIdx]?.questions?.length > 0 && questionTypesList.length > 0 && (
@@ -1778,18 +1910,25 @@ export default function SectionMasterManagement() {
                 >
                   Cancel
                 </button>
-                <button
-                  type="button"
-                  onClick={handleSaveNewBatch}
-                  disabled={newBatchSaving || newBatchSections.length === 0}
-                  className="flex items-center gap-2 px-5 py-2 bg-teal-700 text-white rounded-lg text-sm font-bold hover:bg-teal-800 disabled:opacity-50 disabled:cursor-not-allowed transition-all cursor-pointer shadow-xs"
-                >
-                  {newBatchSaving ? (
-                    <><div className="w-3.5 h-3.5 border-2 border-white/40 border-t-white rounded-full animate-spin" /> {modalBatchId > 0 ? 'Creating New Batch...' : 'Saving Batch...'}</>
-                  ) : (
-                    <><Save size={14} /> {modalBatchId > 0 ? 'Save as New Batch' : 'Save Batch'}</>
-                  )}
-                </button>
+                {(() => {
+                  const overflowSec = newBatchSections.find(sec => getSectionEffectiveMarks(sec) > (parseFloat(sec.totalMarks) || 0) + 0.01);
+                  const hasSectionMarksOverflow = Boolean(overflowSec);
+                  return (
+                    <button
+                      type="button"
+                      onClick={handleSaveNewBatch}
+                      disabled={newBatchSaving || newBatchSections.length === 0 || hasSectionMarksOverflow}
+                      title={hasSectionMarksOverflow ? `In '${overflowSec.name || 'section'}', effective question marks (${getSectionEffectiveMarks(overflowSec)}) exceed section Total Marks (${overflowSec.totalMarks})` : ''}
+                      className="flex items-center gap-2 px-5 py-2 bg-teal-700 text-white rounded-lg text-sm font-bold hover:bg-teal-800 disabled:opacity-50 disabled:cursor-not-allowed transition-all cursor-pointer shadow-xs"
+                    >
+                      {newBatchSaving ? (
+                        <><div className="w-3.5 h-3.5 border-2 border-white/40 border-t-white rounded-full animate-spin" /> {modalBatchId > 0 ? 'Creating New Batch...' : 'Saving Batch...'}</>
+                      ) : (
+                        <><Save size={14} /> {modalBatchId > 0 ? 'Save as New Batch' : 'Save Batch'}</>
+                      )}
+                    </button>
+                  );
+                })()}
               </div>
             </div>
           </div>
@@ -1934,7 +2073,7 @@ export default function SectionMasterManagement() {
       )}
       {/* ── Duplicate Batch Warning Modal ── */}
       {duplicateBatchWarning && (
-        <div className="fixed inset-0 z-60 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in duration-200">
+        <div className="fixed inset-0 z-[80] bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in duration-200">
           <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-amber-200 animate-in zoom-in-95 duration-200">
             <div className="w-12 h-12 rounded-xl bg-amber-100 text-amber-700 flex items-center justify-center mx-auto mb-4 shadow-2xs">
               <AlertCircle size={26} />

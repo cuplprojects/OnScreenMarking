@@ -392,13 +392,23 @@ export default function SectionConfig() {
   const handleImportBatch = async (bId, bSections) => {
     if (!bSections || bSections.length === 0) return;
     const bSecIds = bSections.map(s => s.id);
-    const bTotalQ = bSections.reduce((sum, s) => sum + (parseInt(s.totalQuestions, 10) || 0), 0);
+    const bTotalQ = bSections.reduce((sum, s) => {
+      if (s.questions && s.questions.length > 0) {
+        const distinctQ = new Set(s.questions.map(q => String(q.questionNo || '').trim()).filter(Boolean)).size;
+        return sum + (distinctQ > 0 ? distinctQ : s.questions.length);
+      }
+      return sum + (parseInt(s.totalQuestions, 10) || (s.endQuestion >= s.startQuestion ? s.endQuestion - s.startQuestion + 1 : 0));
+    }, 0);
+    const bTotalM = bSections.reduce((sum, s) => sum + (parseFloat(s.totalMarks) || 0), 0);
 
-    // Validate paper total questions
-    if (selectedPaper && selectedPaper.totalQuestions && bTotalQ !== selectedPaper.totalQuestions) {
-      message.warning(
-        `Note: Batch ${bId} has ${bTotalQ} questions, while paper indicates ${selectedPaper.totalQuestions} questions.`
+    // Strictly validate paper total questions and max marks
+    const targetQ = parseInt(selectedPaper?.totalQuestions, 10) || 0;
+    const targetM = parseFloat(selectedPaper?.maxMarks) || 0;
+    if ((targetQ > 0 && bTotalQ !== targetQ) || (targetM > 0 && Math.abs(bTotalM - targetM) > 0.01)) {
+      message.error(
+        `Cannot import Batch ${bId}: Batch has ${bTotalQ} questions / ${bTotalM} marks, but paper requires ${targetQ} questions / ${targetM} marks.`
       );
+      return;
     }
 
     setImportingMasters(true);
@@ -435,13 +445,16 @@ export default function SectionConfig() {
       return;
     }
 
-    // Validate that selected master sections match paper total questions
-    if (selectedPaper && selectedPaper.totalQuestions && overwriteExistingMasters) {
+    // Strictly validate that selected master sections match paper total questions and max marks
+    if (selectedPaper && overwriteExistingMasters) {
       const selectedMasters = sectionMasters.filter(m => selectedMasterSectionIds.includes(m.id));
       const importTotalQ = selectedMasters.reduce((sum, m) => sum + (parseInt(m.totalQuestions, 10) || 0), 0);
-      if (importTotalQ !== selectedPaper.totalQuestions) {
+      const importTotalM = selectedMasters.reduce((sum, m) => sum + (parseFloat(m.totalMarks) || 0), 0);
+      const targetQ = parseInt(selectedPaper.totalQuestions, 10) || 0;
+      const targetM = parseFloat(selectedPaper.maxMarks) || 0;
+      if ((targetQ > 0 && importTotalQ !== targetQ) || (targetM > 0 && Math.abs(importTotalM - targetM) > 0.01)) {
         message.error(
-          `Incorrect Configuration: Selected master sections have a total of ${importTotalQ} questions, but this paper has ${selectedPaper.totalQuestions} total questions. Total Questions must be ${importTotalQ} only.`
+          `Incorrect Configuration: Selected sections have ${importTotalQ} questions and ${importTotalM} marks, but this paper requires ${targetQ} questions and ${targetM} marks.`
         );
         return;
       }
@@ -474,39 +487,126 @@ export default function SectionConfig() {
     }
   };
 
-  const handleEditSection = (section) => {
-    setSectionForm({
-      name: section.name,
-      description: section.description,
-      startQuestion: section.startQuestion,
-      endQuestion: section.endQuestion,
-      totalMarks: section.totalMarks,
-      maxQuestionsToAttempt: section.maxQuestionsToAttempt,
+  // Effective marks of a batch section:
+  // - Compulsory (ungrouped, non-optional) questions count once per distinct question (summing parts)
+  // - Questions sharing an optionalGroupCode count ONCE per group (max distinct-question total in that group)
+  // - Standalone optional questions (isOptional without group code) count up to remaining maxQuestionsToAttempt slots
+  const getSectionQuestionsMarksSum = (sec) => {
+    const qs = sec?.questions || [];
+    if (qs.length === 0) return 0;
+
+    const groupedByCode = {};
+    const compulsoryByQNo = {};
+    const standaloneOptByQNo = {};
+
+    qs.forEach((q, idx) => {
+      const qKey = String(q.questionNo || '').trim().toUpperCase() || `__ROW_${idx}`;
+      const marks = parseFloat(q.marks) || 0;
+      const groupCode = (q.optionalGroupCode || '').trim().toUpperCase();
+
+      if (groupCode) {
+        if (!groupedByCode[groupCode]) groupedByCode[groupCode] = {};
+        groupedByCode[groupCode][qKey] = (groupedByCode[groupCode][qKey] || 0) + marks;
+      } else if (q.isOptional) {
+        standaloneOptByQNo[qKey] = (standaloneOptByQNo[qKey] || 0) + marks;
+      } else {
+        compulsoryByQNo[qKey] = (compulsoryByQNo[qKey] || 0) + marks;
+      }
     });
-    setQuestions((section.questions || []).map(q => {
-      const matchedQt = questionTypesList.find(qt => 
-        (q.questionTypeId && qt.questionTypeId === q.questionTypeId) ||
-        (q.typeId && qt.questionTypeId === q.typeId) || 
-        (q.type && qt.questionTypeName?.toLowerCase() === q.type?.toLowerCase())
-      );
-      const resolvedTypeId = matchedQt?.questionTypeId || q.questionTypeId || q.typeId || null;
-      const resolvedTypeName = matchedQt?.questionTypeName || q.type || '';
+
+    const compulsoryTotals = Object.values(compulsoryByQNo);
+    const groupTotals = Object.values(groupedByCode).map(qMap => Math.max(...Object.values(qMap)));
+    const standaloneTotals = Object.values(standaloneOptByQNo).sort((a, b) => b - a);
+
+    const compulsorySum = compulsoryTotals.reduce((s, m) => s + m, 0);
+    const groupSum = groupTotals.reduce((s, m) => s + m, 0);
+
+    let standaloneSum = 0;
+    if (standaloneTotals.length > 0) {
+      const maxAttempt = parseInt(sec?.maxQuestionsToAttempt, 10);
+      const fixedUnitsCount = compulsoryTotals.length + groupTotals.length;
+      const allowedStandaloneSlots = maxAttempt > 0
+        ? Math.max(0, maxAttempt - fixedUnitsCount)
+        : standaloneTotals.length;
+      standaloneSum = standaloneTotals.slice(0, allowedStandaloneSlots).reduce((s, m) => s + m, 0);
+    }
+
+    return parseFloat((compulsorySum + groupSum + standaloneSum).toFixed(2));
+  };
+
+  // Normalize and sort sections for the batch configure/edit modal
+  const mapSectionsToBatchEditor = (sourceSections) => {
+    const defaultQt = questionTypesList[0] || null;
+    const sorted = [...(sourceSections || []).filter(s => s && s.id)].sort((a, b) => {
+      const diff = (parseInt(a.startQuestion, 10) || 0) - (parseInt(b.startQuestion, 10) || 0);
+      return diff !== 0 ? diff : (a.name || '').localeCompare(b.name || '');
+    });
+    return sorted.map(sec => {
+      const totalQ = sec.totalQuestions || (sec.endQuestion - sec.startQuestion + 1);
+      const marksPerQ = totalQ > 0 ? parseFloat(((sec.totalMarks || 0) / totalQ).toFixed(2)) : 0;
+      let qList = [];
+      if (sec.questions && sec.questions.length > 0) {
+        qList = sec.questions.map(q => {
+          const matchedQt = questionTypesList.find(qt =>
+            (q.questionTypeId && String(qt.questionTypeId || qt.id) === String(q.questionTypeId)) ||
+            (q.typeId && String(qt.questionTypeId || qt.id) === String(q.typeId)) ||
+            (q.type && qt.questionTypeName?.toLowerCase() === q.type?.toLowerCase())
+          );
+          const resolvedTypeId = matchedQt?.questionTypeId || matchedQt?.id || q.questionTypeId || q.typeId || defaultQt?.questionTypeId || null;
+          const resolvedTypeName = matchedQt?.questionTypeName || q.type || defaultQt?.questionTypeName || 'MCQ';
+          return {
+            id: q.id || q.questionId || null,
+            questionNo: String(q.questionNo ?? ''),
+            marks: q.marks !== undefined ? parseFloat(q.marks) : marksPerQ,
+            type: resolvedTypeName,
+            typeId: resolvedTypeId,
+            questionTypeId: resolvedTypeId,
+            isOptional: Boolean(q.isOptional),
+            optionalGroupCode: q.optionalGroupCode || '',
+            part: q.part || ''
+          };
+        });
+      } else {
+        const start = sec.startQuestion || 1;
+        const end = sec.endQuestion || (start + totalQ - 1);
+        for (let i = start; i <= end; i++) {
+          qList.push({
+            id: null,
+            questionNo: String(i),
+            marks: marksPerQ,
+            type: defaultQt?.questionTypeName || 'MCQ',
+            typeId: defaultQt?.questionTypeId || null,
+            questionTypeId: defaultQt?.questionTypeId || null,
+            isOptional: false,
+            optionalGroupCode: '',
+            part: ''
+          });
+        }
+      }
       return {
-        ...q,
-        questionId: q.questionId || q.id || 0,
-        questionNo: q.questionNo?.toString() || '',
-        marks: q.marks !== undefined ? q.marks : 0,
-        typeId: resolvedTypeId,
-        questionTypeId: resolvedTypeId,
-        type: resolvedTypeName,
-        isOptional: Boolean(q.isOptional),
-        optionalGroupCode: q.optionalGroupCode || '',
-        part: q.part || ''
+        id: sec.id,
+        name: sec.name || '',
+        description: sec.description || '',
+        startQuestion: sec.startQuestion,
+        endQuestion: sec.endQuestion,
+        totalMarks: sec.totalMarks,
+        maxQuestionsToAttempt: sec.maxQuestionsToAttempt || totalQ,
+        questions: qList
       };
-    }));
+    });
+  };
+
+  const handleEditSection = (section) => {
+    fetchSectionMasters();
+    const mapped = mapSectionsToBatchEditor(sections);
+    setNewBatchSections(mapped);
+    const editingIdx = mapped.findIndex(s => s.id === section.id);
+    setActiveSectionIdx(editingIdx >= 0 ? editingIdx : 0);
     setEditingSectionId(section.id);
-    setShowSectionForm(true);
-    setShowQuestionPreview(true);
+    setDuplicateBatchWarning(null);
+    setShowSectionForm(false);
+    setShowQuestionPreview(false);
+    setShowCreateBatchModal(true);
   };
 
 
@@ -526,6 +626,19 @@ export default function SectionConfig() {
     }
 
     const expectedTotalMarks = parseFloat(sectionForm.totalMarks) || 0;
+    
+    // Skip section-level validation when editing in batch modal - only validate at batch level
+    if (!editingSectionId) {
+      // Validate that sum of question marks equals section total marks (only for new sections)
+      const questionsTotalMarks = (questions || []).reduce((sum, q) => sum + (parseFloat(q.marks) || 0), 0);
+      const roundedQuestionsTotalMarks = Math.round(questionsTotalMarks * 100) / 100;
+      const roundedExpectedMarks = Math.round(expectedTotalMarks * 100) / 100;
+      
+      if (Math.abs(roundedQuestionsTotalMarks - roundedExpectedMarks) > 0.01) {
+        message.error(`Section total marks mismatch! Section is set to ${expectedTotalMarks} marks, but questions total to ${questionsTotalMarks.toFixed(2)} marks. They must be equal.`);
+        return;
+      }
+    }
 
     // Validate that the section's total marks don't exceed the paper's max marks
     if (selectedPaper) {
@@ -590,24 +703,65 @@ export default function SectionConfig() {
       }
     }
 
-
-
     try {
       setLoading(true);
       // Find existing batchId from previously configured sections for this paper
       const existingBatchId = sections && sections.length > 0 ? (sections.find(s => s.batchId > 0)?.batchId || 0) : 0;
+      
+      // Calculate distinct question count (parts a, b, c, d of same Q count as 1)
+      const distinctQCount = new Set(questions.map(q => String(q.questionNo || '').trim()).filter(Boolean)).size;
+
+      // Calculate total batch marks when adding this section
+      const currentOtherSectionMarks = sections
+        .filter(s => s.id !== editingSectionId)
+        .reduce((sum, s) => sum + s.totalMarks, 0);
+      const totalBatchMarks = currentOtherSectionMarks + expectedTotalMarks;
+
+      // Validate batch configuration BEFORE saving
+      if (selectedPaper && selectedPaper.maxMarks && selectedPaper.totalQuestions) {
+        // Calculate totals
+        const allBatchQuestions = new Set(
+          sections
+            .filter(s => s.id !== editingSectionId)
+            .flatMap(s => (s.questions || []).map(q => String(q.questionNo || '').trim()))
+            .concat(questions.map(q => String(q.questionNo || '').trim()))
+            .filter(Boolean)
+        );
+        const totalBatchQuestions = allBatchQuestions.size;
+
+        // Simple validation: Check if batch matches paper requirements
+        if (totalBatchMarks !== selectedPaper.maxMarks || totalBatchQuestions !== selectedPaper.totalQuestions) {
+          message.error(`Paper has total questions of ${selectedPaper.totalQuestions} and ${selectedPaper.maxMarks} marks, but current batch configuration is of ${totalBatchQuestions} questions and ${totalBatchMarks} marks. Cannot create batch.`);
+          return;
+        }
+
+        // Check for duplicate batch on edit - check entire batch configuration
+        if (editingSectionId) {
+          // Check the WHOLE batch from newBatchSections (all sections in the modal)
+          const matchedBatchId = findMatchingBatch(newBatchSections, null);
+          if (matchedBatchId) {
+            message.warning(`Batch ${matchedBatchId} with identical configuration already exists. Cannot create duplicate batch.`);
+            return;
+          }
+        }
+      }
 
       if (isProjectMode) {
         // Ensure we have a valid ProjectPaperId
         const resolvedProjectPaperId = sections[0]?.projectPaperId || null;
         
+        // When editing, DON'T preserve the existing batchId
+        // Let the backend create a new batch for this paper to avoid affecting other papers
+        const batchIdToUse = editingSectionId 
+          ? 0  // Use 0 to signal backend to create a new batch
+          : (existingBatchId || 0);
+        
         const projectPaperSectionData = {
           projectPaperId: resolvedProjectPaperId || 0,
           projectId: parseInt(projectId, 10),
           paperId: selectedPaper.paperId,
-          batchId: editingSectionId 
-            ? (sections.find(s => s.id === editingSectionId)?.batchId || existingBatchId || 0)
-            : (existingBatchId || 0),
+          batchId: batchIdToUse,
+          forkNewBatch: editingSectionId ? true : false,
           name: sectionForm.name,
           description: sectionForm.description || '',
           startQuestion: parseInt(sectionForm.startQuestion, 10) || 1,
@@ -639,8 +793,8 @@ export default function SectionConfig() {
 
         if (editingSectionId) {
           const res = await sectionService.updateProjectPaperSection(editingSectionId, projectPaperSectionData);
-          if (res?.batchId && res.batchId !== projectPaperSectionData.batchId) {
-            message.success(`Section updated and branched to new Batch ${res.batchId}`);
+          if (res?.batchId && res.batchId !== existingBatchId) {
+            message.success(`Section updated successfully. New Batch ${res.batchId} created for this paper.`);
           } else {
             message.success('Project paper section updated successfully');
           }
@@ -653,10 +807,14 @@ export default function SectionConfig() {
           }
         }
       } else {
+        // When editing, DON'T preserve the existing batchId
+        // Let the backend create a new batch for this paper to avoid affecting other papers
+        const batchIdToUse = editingSectionId 
+          ? 0  // Use 0 to signal backend to create a new batch
+          : (existingBatchId || 0);
+        
         const sectionData = {
-          batchId: editingSectionId 
-            ? (sections.find(s => s.id === editingSectionId)?.batchId || existingBatchId || 0)
-            : (existingBatchId || 0),
+          batchId: batchIdToUse,
           paperId: selectedPaper.paperId,
           name: sectionForm.name,
           description: sectionForm.description || '',
@@ -688,8 +846,12 @@ export default function SectionConfig() {
         };
 
         if (editingSectionId) {
-          await sectionService.updateSection(editingSectionId, sectionData);
-          message.success('Section updated successfully');
+          const res = await sectionService.updateSection(editingSectionId, sectionData);
+          if (res?.batchId && res.batchId !== existingBatchId) {
+            message.success(`Section updated successfully. New Batch ${res.batchId} created for this paper.`);
+          } else {
+            message.success('Section updated successfully');
+          }
         } else {
           await sectionService.createSection(sectionData);
           message.success('Section created successfully');
@@ -866,15 +1028,15 @@ export default function SectionConfig() {
       const sortedCQ = [...cQuestions].sort((a, b) => {
         const na = parseQNo(a.questionNo);
         const nb = parseQNo(b.questionNo);
-        if (typeof na === 'number' && typeof nb === 'number') return na - nb;
-        return String(na).localeCompare(String(nb));
+        const qCmp = (typeof na === 'number' && typeof nb === 'number') ? na - nb : String(na).localeCompare(String(nb));
+        return qCmp !== 0 ? qCmp : (a.part || '').trim().localeCompare((b.part || '').trim());
       });
 
       const sortedEQ = [...eQuestions].sort((a, b) => {
         const na = parseQNo(a.questionNo);
         const nb = parseQNo(b.questionNo);
-        if (typeof na === 'number' && typeof nb === 'number') return na - nb;
-        return String(na).localeCompare(String(nb));
+        const qCmp = (typeof na === 'number' && typeof nb === 'number') ? na - nb : String(na).localeCompare(String(nb));
+        return qCmp !== 0 ? qCmp : (a.part || '').trim().localeCompare((b.part || '').trim());
       });
 
       for (let qIdx = 0; qIdx < sortedCQ.length; qIdx++) {
@@ -951,12 +1113,11 @@ export default function SectionConfig() {
     return null;
   }, [allBatchesMap, checkBatchesIdentical]);
 
-  // Real-time matched existing batch ID for the modal
+  // Real-time matched existing batch ID for the modal (checked in both Create and Edit modes)
   const matchedExistingBatchId = useMemo(() => {
     if (!showCreateBatchModal || !newBatchSections || newBatchSections.length === 0) return null;
-    if (editBatchId && editBatchId > 0) return null;
-    return findMatchingBatch(newBatchSections, editBatchId && editBatchId > 0 ? editBatchId : null);
-  }, [showCreateBatchModal, newBatchSections, findMatchingBatch, editBatchId]);
+    return findMatchingBatch(newBatchSections, null);
+  }, [showCreateBatchModal, newBatchSections, findMatchingBatch]);
 
   // Update a field in active batch section
   const updateBatchSection = (idx, field, value) => {
@@ -1202,12 +1363,14 @@ export default function SectionConfig() {
         return m ? parseInt(m[1], 10) : 0;
       }));
       const newEndQ = maxQ >= startQ ? maxQ : Math.max(startQ, startQ + qs.length - 1);
+      const distinctCount = new Set(qs.map(q => String(q.questionNo || '').trim()).filter(Boolean)).size;
+      const nextMaxAttempt = Math.min(sec.maxQuestionsToAttempt || distinctCount, distinctCount);
 
       return {
         ...sec,
         questions: qs,
         endQuestion: newEndQ,
-        maxQuestionsToAttempt: Math.min(sec.maxQuestionsToAttempt || qs.length, qs.length)
+        maxQuestionsToAttempt: nextMaxAttempt
       };
     }));
   };
@@ -1228,11 +1391,13 @@ export default function SectionConfig() {
         return m ? parseInt(m[1], 10) : 0;
       }));
       const newEndQ = maxQ >= startQ ? maxQ : Math.max(startQ, startQ + qs.length - 1);
+      const distinctCount = new Set(qs.map(q => String(q.questionNo || '').trim()).filter(Boolean)).size;
+      const nextMaxAttempt = Math.min(sec.maxQuestionsToAttempt || distinctCount, distinctCount);
       return {
         ...sec,
         questions: qs,
         endQuestion: newEndQ,
-        maxQuestionsToAttempt: Math.min(sec.maxQuestionsToAttempt || qs.length, qs.length)
+        maxQuestionsToAttempt: nextMaxAttempt
       };
     }));
   };
@@ -1312,12 +1477,27 @@ export default function SectionConfig() {
             type: '',
           };
         }
+      } else if (field === 'isOptional') {
+        const isOpt = Boolean(value);
+        updatedQuestions[qIdx] = {
+          ...updatedQuestions[qIdx],
+          isOptional: isOpt,
+          optionalGroupCode: !isOpt ? '' : (updatedQuestions[qIdx].optionalGroupCode || ''),
+        };
+      } else if (field === 'optionalGroupCode') {
+        const code = value ? value.toUpperCase().trim() : '';
+        updatedQuestions[qIdx] = {
+          ...updatedQuestions[qIdx],
+          optionalGroupCode: code,
+          isOptional: Boolean(code) || updatedQuestions[qIdx].isOptional,
+        };
       } else {
         updatedQuestions[qIdx] = {
           ...updatedQuestions[qIdx],
           [field]: value,
         };
       }
+
       return { ...sec, questions: updatedQuestions };
     }));
   };
@@ -1405,62 +1585,9 @@ export default function SectionConfig() {
   // Open Create/Configure Batch Modal
   const openCreateBatchModal = () => {
     fetchSectionMasters();
+    setEditingSectionId(null);
     if (sections && sections.length > 0) {
-      const defaultQt = questionTypesList[0] || null;
-      const mapped = sections.map(sec => {
-        const totalQ = sec.totalQuestions || (sec.endQuestion - sec.startQuestion + 1);
-        const marksPerQ = totalQ > 0 ? parseFloat(((sec.totalMarks || 0) / totalQ).toFixed(2)) : 0;
-        let qList = [];
-        if (sec.questions && sec.questions.length > 0) {
-          qList = sec.questions.map(q => {
-            const matchedQt = questionTypesList.find(qt =>
-              (q.questionTypeId && String(qt.questionTypeId || qt.id) === String(q.questionTypeId)) ||
-              (q.typeId && String(qt.questionTypeId || qt.id) === String(q.typeId)) ||
-              (q.type && qt.questionTypeName?.toLowerCase() === q.type?.toLowerCase())
-            );
-            const resolvedTypeId = matchedQt?.questionTypeId || matchedQt?.id || q.questionTypeId || q.typeId || defaultQt?.questionTypeId || null;
-            const resolvedTypeName = matchedQt?.questionTypeName || q.type || defaultQt?.questionTypeName || 'MCQ';
-            return {
-              id: q.id || q.questionId || null,
-              questionNo: String(q.questionNo ?? ''),
-              marks: q.marks !== undefined ? parseFloat(q.marks) : marksPerQ,
-              type: resolvedTypeName,
-              typeId: resolvedTypeId,
-              questionTypeId: resolvedTypeId,
-              isOptional: Boolean(q.isOptional),
-              optionalGroupCode: q.optionalGroupCode || '',
-              part: q.part || ''
-            };
-          });
-        } else {
-          const start = sec.startQuestion || 1;
-          const end = sec.endQuestion || (start + totalQ - 1);
-          for (let i = start; i <= end; i++) {
-            qList.push({
-              id: null,
-              questionNo: String(i),
-              marks: marksPerQ,
-              type: defaultQt?.questionTypeName || 'MCQ',
-              typeId: defaultQt?.questionTypeId || null,
-              questionTypeId: defaultQt?.questionTypeId || null,
-              isOptional: false,
-              optionalGroupCode: '',
-              part: ''
-            });
-          }
-        }
-        return {
-          id: sec.id,
-          name: sec.name || '',
-          description: sec.description || '',
-          startQuestion: sec.startQuestion,
-          endQuestion: sec.endQuestion,
-          totalMarks: sec.totalMarks,
-          maxQuestionsToAttempt: sec.maxQuestionsToAttempt || totalQ,
-          questions: qList
-        };
-      });
-      setNewBatchSections(mapped);
+      setNewBatchSections(mapSectionsToBatchEditor(sections));
       setActiveSectionIdx(0);
     } else {
       const paperTotalQ = parseInt(selectedPaper?.totalQuestions, 10) || 10;
@@ -1514,6 +1641,9 @@ export default function SectionConfig() {
     setShowCreateBatchModal(false);
     setNewBatchSections([]);
     setDuplicateBatchWarning(null);
+    setEditingSectionId(null);
+    setSectionForm({ name: '', description: '', startQuestion: 1, endQuestion: 10, totalMarks: 10, maxQuestionsToAttempt: 10 });
+    setQuestions([]);
   };
 
   // Save Batch for current paper with duplicate check and conflict prevention
@@ -1523,76 +1653,80 @@ export default function SectionConfig() {
       return;
     }
 
-    // Validate each section with exact SectionConfig logic
+    // Validate each section cleanly
+    const seenNames = new Set();
+    const seenRanges = [];
     for (let idx = 0; idx < newBatchSections.length; idx++) {
       const sec = newBatchSections[idx];
-      const secName = sec.name?.trim();
-
+      const secName = (sec.name || '').trim();
       if (!secName) {
-        message.error(`Section ${idx + 1} requires a name`);
         setActiveSectionIdx(idx);
+        message.error(`Section ${idx + 1} must have a valid name`);
         return;
       }
+      if (seenNames.has(secName.toLowerCase())) {
+        setActiveSectionIdx(idx);
+        message.error(`Duplicate section name '${secName}' in batch`);
+        return;
+      }
+      seenNames.add(secName.toLowerCase());
 
       const startQ = parseInt(sec.startQuestion, 10);
       const endQ = parseInt(sec.endQuestion, 10);
-      if (isNaN(startQ) || isNaN(endQ) || endQ < startQ) {
-        message.error(`Section '${secName}': End question must be greater than or equal to start question`);
+      if (isNaN(startQ) || isNaN(endQ) || startQ < 1 || endQ < startQ) {
         setActiveSectionIdx(idx);
+        message.error(`Invalid question range (${sec.startQuestion}–${sec.endQuestion}) in '${secName}'`);
         return;
       }
 
-      if (!sec.questions || sec.questions.length === 0) {
-        message.warning(`Please generate questions for '${secName}'`);
+      const overlap = seenRanges.find(r => startQ <= r.end && r.start <= endQ);
+      if (overlap) {
         setActiveSectionIdx(idx);
+        message.error(`Question range (${startQ}–${endQ}) in '${secName}' overlaps with '${overlap.name}' (${overlap.start}–${overlap.end})`);
         return;
+      }
+      seenRanges.push({ name: secName, start: startQ, end: endQ });
+
+      if (!sec.questions || sec.questions.length === 0) {
+        setActiveSectionIdx(idx);
+        message.error(`'${secName}' must have at least one question. Click "Generate from Range" to populate questions.`);
+        return;
+      }
+
+      const missingQNoIdx = sec.questions.findIndex(q => !String(q.questionNo || '').trim());
+      if (missingQNoIdx !== -1) {
+        setActiveSectionIdx(idx);
+        message.error(`Question row ${missingQNoIdx + 1} in '${secName}' is missing a question number`);
+        return;
+      }
+
+      const seenQParts = new Set();
+      for (let qIdx = 0; qIdx < sec.questions.length; qIdx++) {
+        const q = sec.questions[qIdx];
+        const qKey = `${String(q.questionNo || '').trim().toLowerCase()}::${String(q.part || '').trim().toLowerCase()}`;
+        if (seenQParts.has(qKey)) {
+          setActiveSectionIdx(idx);
+          message.error(`Duplicate question Q${q.questionNo}${q.part ? ` (${q.part})` : ''} in '${secName}'`);
+          return;
+        }
+        seenQParts.add(qKey);
       }
 
       const missingTypeIdx = sec.questions.findIndex(q => !q.type && !q.typeId && !q.questionTypeId);
       if (missingTypeIdx !== -1) {
-        message.warning(`Please select a question type for all questions in '${secName}'`, 8000);
         setActiveSectionIdx(idx);
+        message.error(`Please select a question type for all questions in '${secName}'`);
+        setTimeout(() => {
+          document.getElementById(`batch-modal-qtype-${idx}-${missingTypeIdx}`)?.focus();
+        }, 60);
         return;
       }
 
-      if (sec.questions.some(q => !String(q.questionNo || '').trim())) {
-        message.error(`All questions in '${secName}' must have a question number`);
+      const negativeMarksQ = sec.questions.find(q => (parseFloat(q.marks) || 0) < 0);
+      if (negativeMarksQ) {
         setActiveSectionIdx(idx);
+        message.error(`Question Q${negativeMarksQ.questionNo} in '${secName}' cannot have negative marks`);
         return;
-      }
-
-      const qKeys = sec.questions.map(q => {
-        const no = String(q.questionNo || '').trim().toLowerCase();
-        const p = String(q.part || '').trim().toLowerCase();
-        return p ? `${no}_part_${p}` : no;
-      });
-      const dupIdx = qKeys.findIndex((k, i) => qKeys.indexOf(k) !== i);
-      if (dupIdx !== -1) {
-        const dupQ = sec.questions[dupIdx];
-        const label = dupQ.part ? `Q${dupQ.questionNo} (Part ${dupQ.part})` : `Q${dupQ.questionNo}`;
-        message.error(`Duplicate question '${label}' in section '${secName}'`);
-        setActiveSectionIdx(idx);
-        return;
-      }
-
-      const hasDupName = newBatchSections.some((other, oIdx) => oIdx !== idx && other.name.trim().toLowerCase() === secName.toLowerCase());
-      if (hasDupName) {
-        message.error(`Duplicate section name '${secName}' in batch`);
-        setActiveSectionIdx(idx);
-        return;
-      }
-
-      for (let j = 0; j < newBatchSections.length; j++) {
-        if (j !== idx) {
-          const other = newBatchSections[j];
-          const oStart = parseInt(other.startQuestion, 10);
-          const oEnd = parseInt(other.endQuestion, 10);
-          if (startQ <= oEnd && endQ >= oStart) {
-            message.error(`Question range Q${startQ}-Q${endQ} in '${secName}' overlaps with '${other.name}' (Q${oStart}-Q${oEnd})`);
-            setActiveSectionIdx(idx);
-            return;
-          }
-        }
       }
 
       // Validate that questions sharing the same Optional Group have identical total marks per question number
@@ -1600,9 +1734,7 @@ export default function SectionConfig() {
       (sec.questions || []).forEach(q => {
         const code = q.optionalGroupCode ? q.optionalGroupCode.trim().toUpperCase() : '';
         if (code) {
-          if (!groupQuestionsMap[code]) {
-            groupQuestionsMap[code] = {};
-          }
+          if (!groupQuestionsMap[code]) groupQuestionsMap[code] = {};
           const qKey = String(q.questionNo || '').trim().toUpperCase();
           if (!groupQuestionsMap[code][qKey]) {
             groupQuestionsMap[code][qKey] = { qNo: q.questionNo, parts: [], totalMarks: 0 };
@@ -1622,36 +1754,50 @@ export default function SectionConfig() {
           if (mismatchedQ) {
             const q1Label = qList[0].parts.length > 0 ? `Q${qList[0].qNo} (${qList[0].parts.join(', ')})` : `Q${qList[0].qNo}`;
             const q2Label = mismatchedQ.parts.length > 0 ? `Q${mismatchedQ.qNo} (${mismatchedQ.parts.join(', ')})` : `Q${mismatchedQ.qNo}`;
-            message.error(`Questions in Optional Group '${code}' in '${secName}' must have identical total marks. ${q1Label} has ${firstTotal}m, but ${q2Label} has ${mismatchedQ.totalMarks}m.`);
             setActiveSectionIdx(idx);
+            message.error(`Questions in Optional Group '${code}' in '${secName}' must have identical total marks. ${q1Label} has ${firstTotal}m, but ${q2Label} has ${mismatchedQ.totalMarks}m.`);
             return;
           }
         }
       }
 
-
+      const secTotalMarks = parseFloat(sec.totalMarks) || 0;
+      const secQuestionsMarksSum = getSectionQuestionsMarksSum(sec);
+      if (secQuestionsMarksSum > secTotalMarks + 0.01) {
+        setActiveSectionIdx(idx);
+        message.error(
+          `In '${secName}', effective question marks (${secQuestionsMarksSum}) exceed section Total Marks (${secTotalMarks}). Adjust question marks or optional groups.`
+        );
+        return;
+      }
     }
 
+    // Validate overall batch totals strictly against selected paper
     const batchTotalMarks = newBatchSections.reduce((sum, s) => sum + (parseFloat(s.totalMarks) || 0), 0);
-    if (selectedPaper?.maxMarks && batchTotalMarks > selectedPaper.maxMarks) {
-      message.error(`Total allocated marks (${batchTotalMarks}) exceeds paper's maximum marks (${selectedPaper.maxMarks})`);
+    const batchTotalQuestions = new Set(
+      newBatchSections.flatMap(s => (s.questions || []).map(q => String(q.questionNo || '').trim())).filter(Boolean)
+    ).size;
+
+    const targetTotalQ = parseInt(selectedPaper?.totalQuestions, 10) || 0;
+    const targetMaxMarks = parseFloat(selectedPaper?.maxMarks) || 0;
+
+    if (targetTotalQ > 0 && batchTotalQuestions !== targetTotalQ) {
+      message.error(`Paper requires ${targetTotalQ} total questions, but this batch has ${batchTotalQuestions}. Cannot create batch.`);
       return;
     }
 
-    const maxEndQ = Math.max(...newBatchSections.map(s => parseInt(s.endQuestion, 10) || 0));
-    if (selectedPaper?.totalQuestions > 0 && maxEndQ > selectedPaper.totalQuestions) {
-      message.error(`End question (Q${maxEndQ}) exceeds paper's total questions (${selectedPaper.totalQuestions})`);
+    if (targetMaxMarks > 0 && Math.abs(batchTotalMarks - targetMaxMarks) > 0.01) {
+      message.error(`Paper requires ${targetMaxMarks} total marks, but this batch has ${batchTotalMarks} marks. Cannot create batch.`);
       return;
     }
 
-    // Duplicate batch check (excluding current batch being edited)
-    const matchedBatchId = findMatchingBatch(newBatchSections, editBatchId && editBatchId > 0 ? editBatchId : null);
+    // Duplicate batch check across all existing batches (in both Create and Edit modes)
+    const matchedBatchId = findMatchingBatch(newBatchSections, null);
     if (matchedBatchId) {
-      const msg = `Same section configuration batch already exists (Batch ${matchedBatchId})`;
-      message.warning(msg, 6000);
+      message.warning(`Batch ${matchedBatchId} with identical configuration already exists. Cannot create duplicate batch.`);
       setDuplicateBatchWarning({
         batchId: matchedBatchId,
-        message: msg
+        message: `Batch ${matchedBatchId} with identical configuration already exists`
       });
       return;
     }
@@ -1706,20 +1852,7 @@ export default function SectionConfig() {
           setNewBatchSaving(false);
           return;
         }
-
-        console.warn('Batch create endpoint failed, falling back to sequential create:', batchErr);
-        let assignedBatchId = 0;
-        for (let i = 0; i < batchPayload.sections.length; i++) {
-          const sec = batchPayload.sections[i];
-          const res = await sectionService.createSectionMaster({
-            ...sec,
-            batchId: assignedBatchId,
-          });
-          if (i === 0 && (res?.batchId || res?.master?.batchId)) {
-            assignedBatchId = res.batchId || res.master.batchId;
-            newBatchId = assignedBatchId;
-          }
-        }
+        throw batchErr;
       }
 
       if (newBatchId) {
@@ -1746,6 +1879,7 @@ export default function SectionConfig() {
 
         message.success(`Batch ${newBatchId} created and linked to paper successfully!`);
         setShowCreateBatchModal(false);
+        setEditingSectionId(null);
         setNewBatchSections([]);
         await fetchSections();
         await fetchPaperDetails();
@@ -2411,7 +2545,7 @@ export default function SectionConfig() {
 
         {/* Delete Confirmation Modal */}
         {sectionToDelete && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-gray-900/40 backdrop-blur-xs animate-in fade-in duration-200">
+          <div className="fixed inset-0 z-[70] flex items-center justify-center p-4 bg-gray-900/40 backdrop-blur-xs animate-in fade-in duration-200">
             <div className="bg-white rounded-xl shadow-xl w-full max-w-sm overflow-hidden animate-in zoom-in-95 duration-200 border border-gray-100">
               <div className="text-center p-5">
                 <div className="w-11 h-11 rounded-full bg-red-50 flex items-center justify-center mx-auto mb-3 text-red-600">
@@ -2444,18 +2578,18 @@ export default function SectionConfig() {
 
         {/* ── Create / Configure Batch Modal ── */}
         {showCreateBatchModal && (
-          <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-3 md:p-6 animate-in fade-in duration-200" onClick={(e) => { if (e.target === e.currentTarget) handleCloseBatchModal(); }}>
+          <div className="fixed inset-0 z-[70] bg-black/50 backdrop-blur-xs flex items-center justify-center p-3 md:p-6 animate-in fade-in duration-200" onClick={(e) => { if (e.target === e.currentTarget) handleCloseBatchModal(); }}>
             <div className="bg-white rounded-2xl shadow-2xl w-full max-w-5xl max-h-[92vh] flex flex-col overflow-hidden border border-gray-150 animate-in zoom-in-95 duration-200">
 
               {/* Modal Header */}
-              <div className="px-6 py-4 border-b border-teal-200 flex items-center justify-between bg-gradient-to-r from-teal-50 to-teal-100/50 shrink-0">
+              <div className="px-6 py-4 border-b border-teal-200 flex items-center justify-between bg-teal-50/70 shrink-0">
                 <div className="flex items-center gap-3">
                   <div className="w-9 h-9 rounded-xl bg-teal-700 text-white flex items-center justify-center font-bold shadow-xs">
-                    <Sparkles size={18} />
+                    {editingSectionId ? <Edit2 size={18} /> : <Sparkles size={18} />}
                   </div>
                   <div>
                     <h2 className="font-black text-gray-900 text-base sm:text-lg">
-                      Configure Batch Sections
+                      {editingSectionId ? 'Edit Section' : 'Configure Batch Sections'}
                     </h2>
                     <p className="text-xs text-gray-600 font-medium mt-0.5">
                       For <span className="font-extrabold text-teal-800">{selectedPaper?.paperCode}: {selectedPaper?.paperName}</span>
@@ -2490,7 +2624,7 @@ export default function SectionConfig() {
                       {(() => {
                         const totalM = newBatchSections.reduce((s, sec) => s + (parseFloat(sec.totalMarks) || 0), 0);
                         const maxM = parseFloat(selectedPaper.maxMarks) || 0;
-                        const mMatch = maxM > 0 && totalM === maxM;
+                        const mMatch = maxM > 0 && Math.abs(totalM - maxM) < 0.01;
                         return (
                           <span className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border ${
                             mMatch
@@ -2514,30 +2648,118 @@ export default function SectionConfig() {
                 </div>
               </div>
 
+              {/* Inline Similar Batch / Paper Target Status Banner */}
+              {(() => {
+                const totalQ = new Set(
+                  newBatchSections.flatMap(sec => (sec.questions || []).map(q => String(q.questionNo || '').trim())).filter(Boolean)
+                ).size;
+                const totalM = newBatchSections.reduce((s, sec) => s + (parseFloat(sec.totalMarks) || 0), 0);
+                const targetQ = parseInt(selectedPaper?.totalQuestions, 10) || 0;
+                const maxM = parseFloat(selectedPaper?.maxMarks) || 0;
+                const hasMismatch = (targetQ > 0 && totalQ !== targetQ) || (maxM > 0 && Math.abs(totalM - maxM) > 0.01);
+                const overflowSecIdx = newBatchSections.findIndex(sec => getSectionQuestionsMarksSum(sec) > (parseFloat(sec.totalMarks) || 0) + 0.01);
+                const overflowSec = overflowSecIdx >= 0 ? newBatchSections[overflowSecIdx] : null;
+
+                if (overflowSec) {
+                  const qSum = getSectionQuestionsMarksSum(overflowSec);
+                  const secMax = parseFloat(overflowSec.totalMarks) || 0;
+                  return (
+                    <div className="px-6 py-2 bg-rose-50 border-b border-rose-200 flex items-center justify-between gap-3 text-xs font-semibold text-rose-800 shrink-0">
+                      <div className="flex items-center gap-2">
+                        <AlertTriangle size={15} className="text-rose-500 shrink-0" />
+                        <span>
+                          In <strong>{overflowSec.name || `Section ${overflowSecIdx + 1}`}</strong>, sum of question marks (<strong>{qSum}</strong>) exceeds section Total Marks (<strong>{secMax}</strong>). Adjust question marks to continue.
+                        </span>
+                      </div>
+                      {activeSectionIdx !== overflowSecIdx && (
+                        <button
+                          type="button"
+                          onClick={() => setActiveSectionIdx(overflowSecIdx)}
+                          className="px-2.5 py-1 bg-white hover:bg-rose-100 text-rose-700 border border-rose-300 rounded-lg text-[11px] font-bold transition-all cursor-pointer shrink-0"
+                        >
+                          View Section
+                        </button>
+                      )}
+                    </div>
+                  );
+                }
+
+                if (matchedExistingBatchId) {
+                  return (
+                    <div className="px-6 py-2 bg-amber-50 border-b border-amber-200 flex items-center justify-between gap-3 shrink-0">
+                      <div className="flex items-center gap-2 text-xs font-semibold text-amber-900">
+                        <AlertCircle size={15} className="text-amber-600 shrink-0" />
+                        <span>
+                          This configuration matches existing <strong className="text-teal-800 font-black">Batch {matchedExistingBatchId}</strong>. Update questions or marks to create a new batch.
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPreviewOpenedFromBatchCreate(true);
+                          setPreviewModalBatchId(matchedExistingBatchId);
+                        }}
+                        className="flex items-center gap-1.5 px-3 py-1 bg-white hover:bg-amber-100 text-teal-800 border border-amber-300 rounded-lg text-[11px] font-bold transition-all cursor-pointer shrink-0 shadow-2xs"
+                      >
+                        <Eye size={13} />
+                        Preview Batch {matchedExistingBatchId}
+                      </button>
+                    </div>
+                  );
+                }
+
+                if (hasMismatch) {
+                  return (
+                    <div className="px-6 py-2 bg-red-50 border-b border-red-200 flex items-center gap-2 text-xs font-semibold text-red-800 shrink-0">
+                      <AlertTriangle size={15} className="text-red-500 shrink-0" />
+                      <span>
+                        Paper target is <strong>{targetQ} Questions • {maxM} Marks</strong>, but current batch has <strong>{totalQ} Questions • {totalM} Marks</strong>. Match both totals to create a new batch.
+                      </span>
+                    </div>
+                  );
+                }
+
+                return null;
+              })()}
+
               {/* Modal Body */}
               <div className="flex flex-1 overflow-hidden">
 
                 {/* Left: Section List */}
                 <div className="w-56 border-r border-gray-100 overflow-y-auto p-3 space-y-1.5 shrink-0 bg-gray-50/50">
-                  <p className="text-[10px] font-black uppercase tracking-wider text-gray-400 px-2 pb-1">Sections</p>
+                  <p className="text-[10px] font-black uppercase tracking-wider text-gray-400 px-2 pb-1">
+                    Sections
+                  </p>
                   {newBatchSections.map((sec, idx) => {
                     const distinctQCount = new Set((sec.questions || []).map(q => String(q.questionNo || '').trim()).filter(Boolean)).size;
                     const partsCount = sec.questions?.length || 0;
                     const countLabel = partsCount > distinctQCount ? `${distinctQCount} questions (${partsCount} parts)` : `${distinctQCount} questions`;
+                    const qMarksSum = getSectionQuestionsMarksSum(sec);
+                    const secMaxMarks = parseFloat(sec.totalMarks) || 0;
+                    const isSecOverflow = qMarksSum > secMaxMarks + 0.01;
+                    
                     return (
                       <button
                         key={idx}
                         type="button"
                         onClick={() => setActiveSectionIdx(idx)}
                         className={`w-full text-left px-3 py-2.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
-                          activeSectionIdx === idx
-                            ? 'bg-teal-100 text-teal-800 shadow-xs border border-teal-200'
-                            : 'hover:bg-white text-gray-600 hover:text-gray-900 border border-transparent'
+                          isSecOverflow
+                            ? 'bg-rose-50 text-rose-800 border border-rose-300 shadow-xs'
+                            : activeSectionIdx === idx
+                              ? 'bg-teal-100 text-teal-800 shadow-xs border border-teal-200'
+                              : 'hover:bg-white text-gray-600 hover:text-gray-900 border border-transparent'
                         }`}
                       >
-                        <span className="block truncate">{sec.name || `Section ${idx + 1}`}</span>
-                        <span className="text-[10px] font-semibold text-gray-400 block mt-0.5">
-                          {sec.questions?.length > 0 ? `${countLabel} • ${sec.totalMarks}m` : 'No questions'}
+                        <span className="block truncate">
+                          {sec.name || `Section ${idx + 1}`}
+                        </span>
+                        <span className={`text-[10px] font-semibold block mt-0.5 ${isSecOverflow ? 'text-rose-600' : 'text-gray-400'}`}>
+                          {sec.questions?.length > 0
+                            ? isSecOverflow
+                              ? `${countLabel} • Sum ${qMarksSum}m > ${secMaxMarks}m`
+                              : `${countLabel} • ${sec.totalMarks}m`
+                            : 'No questions'}
                         </span>
                       </button>
                     );
@@ -2669,6 +2891,30 @@ export default function SectionConfig() {
                               })()}
                             </label>
 
+                            {/* Live Section Effective Question Marks vs Section Total Marks */}
+                            {(() => {
+                              const activeSec = newBatchSections[activeSectionIdx];
+                              const qSum = getSectionQuestionsMarksSum(activeSec);
+                              const secMax = parseFloat(activeSec?.totalMarks) || 0;
+                              const isOverflow = qSum > secMax + 0.01;
+                              const isExact = Math.abs(qSum - secMax) <= 0.01;
+                              const hasGroupedOrOpt = (activeSec?.questions || []).some(q => Boolean(q.isOptional || (q.optionalGroupCode && q.optionalGroupCode.trim())));
+                              return (
+                                <span
+                                  title={hasGroupedOrOpt ? 'Optional groups are counted once per group; standalone optional questions count up to Max Attempt' : 'Sum of all question marks in this section'}
+                                  className={`px-2 py-0.5 rounded-md text-[11px] font-bold border ${
+                                    isOverflow
+                                      ? 'bg-rose-50 text-rose-700 border-rose-300'
+                                      : isExact
+                                        ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                        : 'bg-amber-50 text-amber-800 border-amber-200'
+                                  }`}
+                                >
+                                  {hasGroupedOrOpt ? 'Effective Marks' : 'Questions Sum'}: {qSum} / {secMax}m
+                                </span>
+                              );
+                            })()}
+
                             {/* Universal Question Type Selector */}
                             {newBatchSections[activeSectionIdx]?.questions?.length > 0 && questionTypesList.length > 0 && (
                               <div className="flex items-center gap-1.5 bg-teal-50/60 border border-teal-200 px-2 py-1 rounded-lg">
@@ -2700,6 +2946,15 @@ export default function SectionConfig() {
                             )}
                           </div>
 
+                          <button
+                            type="button"
+                            onClick={() => generateBatchSectionQuestions(activeSectionIdx)}
+                            className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-teal-700 bg-teal-50 hover:bg-teal-100 border border-teal-200 rounded-lg transition-all cursor-pointer whitespace-nowrap"
+                          >
+                            <RefreshCw size={11} /> Generate from Range
+                          </button>
+                        </div>
+
                         {/* Question limit warning banner */}
                         {(() => {
                           const paperTargetQ = parseInt(selectedPaper?.totalQuestions, 10) || 0;
@@ -2717,7 +2972,7 @@ export default function SectionConfig() {
                           const wouldExceed = endQ > paperTargetQ || (otherDistinctQ + rangeCount > paperTargetQ);
                           if (!wouldExceed && allDistinctQ <= paperTargetQ) return null;
                           return (
-                            <div className="flex items-start gap-2 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2.5 text-xs text-amber-800 font-semibold">
+                            <div className="flex items-start gap-2 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 text-xs text-amber-800 font-semibold mb-2">
                               <AlertTriangle size={14} className="text-amber-500 mt-0.5 shrink-0" />
                               <span>
                                 This paper has only <strong>{paperTargetQ}</strong> questions.
@@ -2728,24 +2983,15 @@ export default function SectionConfig() {
                           );
                         })()}
 
-                        <button
-                          type="button"
-                          onClick={() => generateBatchSectionQuestions(activeSectionIdx)}
-                          className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-teal-700 bg-teal-50 hover:bg-teal-100 border border-teal-200 rounded-lg transition-all cursor-pointer whitespace-nowrap"
-                        >
-                          <RefreshCw size={11} /> Generate from Range
-                        </button>
-                      </div>
-
                         {newBatchSections[activeSectionIdx]?.questions?.length > 0 ? (
                           <div className="border border-gray-200 rounded-xl overflow-hidden shadow-xs">
                             <table className="w-full text-left border-collapse text-xs">
                               <thead>
                                 <tr className="bg-gray-50 border-b border-gray-200">
-                                  <th className="py-2.5 px-3 font-black text-gray-500 uppercase tracking-wider text-[10px] w-24">Q#</th>
-                                  <th className="py-2.5 px-3 font-black text-gray-500 uppercase tracking-wider text-[10px] w-20">Part</th>
+                                  <th className="py-2.5 px-3 font-black text-gray-500 uppercase tracking-wider text-[10px] w-24 whitespace-nowrap">Q#</th>
+                                  <th className="py-2.5 px-3 font-black text-gray-500 uppercase tracking-wider text-[10px] w-20 whitespace-nowrap">Part</th>
                                   <th className="py-2.5 px-3 font-black text-gray-500 uppercase tracking-wider text-[10px]">Type</th>
-                                  <th className="py-2.5 px-3 text-center font-black text-gray-500 uppercase tracking-wider text-[10px] w-24">Marks</th>
+                                  <th className="py-2.5 px-3 text-center font-black text-gray-500 uppercase tracking-wider text-[10px] w-28 whitespace-nowrap">Marks</th>
                                   <th className="py-2.5 px-3 text-center font-black text-gray-500 uppercase tracking-wider text-[10px] w-20">Optional</th>
                                   <th className="py-2.5 px-3 font-black text-gray-500 uppercase tracking-wider text-[10px]">Group Code</th>
                                   <th className="py-2.5 px-3 text-center font-black text-gray-500 uppercase tracking-wider text-[10px] w-20">Actions</th>
@@ -2811,7 +3057,7 @@ export default function SectionConfig() {
                                         step="0.5"
                                         value={q.marks ?? ''}
                                         onChange={e => updateBatchSectionQuestion(activeSectionIdx, qIdx, 'marks', e.target.value)}
-                                        className="w-16 px-2 py-1 border border-gray-300 rounded text-xs text-center font-bold text-gray-800 focus:outline-none focus:ring-1 focus:ring-teal-500 bg-white"
+                                        className="w-20 px-2 py-1 border border-gray-300 rounded text-xs text-center font-bold text-gray-800 focus:outline-none focus:ring-1 focus:ring-teal-500 bg-white"
                                       />
                                     </td>
 
@@ -2970,18 +3216,45 @@ export default function SectionConfig() {
                   >
                     Cancel
                   </button>
-                  <button
-                    type="button"
-                    onClick={handleSaveBatchForPaper}
-                    disabled={newBatchSaving || newBatchSections.length === 0}
-                    className="flex items-center gap-2 px-5 py-2 bg-teal-700 text-white rounded-lg text-sm font-bold hover:bg-teal-800 disabled:opacity-50 disabled:cursor-not-allowed transition-all cursor-pointer shadow-xs"
-                  >
-                    {newBatchSaving ? (
-                      <><div className="w-3.5 h-3.5 border-2 border-white/40 border-t-white rounded-full animate-spin" /> Saving Batch...</>
-                    ) : (
-                      <><Save size={14} /> Save & Link Batch to Paper</>
-                    )}
-                  </button>
+                  {(() => {
+                    const totalQ = new Set(
+                      newBatchSections.flatMap(sec => (sec.questions || []).map(q => String(q.questionNo || '').trim())).filter(Boolean)
+                    ).size;
+                    const totalM = newBatchSections.reduce((s, sec) => s + (parseFloat(sec.totalMarks) || 0), 0);
+                    const targetQ = parseInt(selectedPaper?.totalQuestions, 10) || 0;
+                    const maxM = parseFloat(selectedPaper?.maxMarks) || 0;
+                    const hasTargetMismatch = (targetQ > 0 && totalQ !== targetQ) || (maxM > 0 && Math.abs(totalM - maxM) > 0.01);
+                    const overflowSec = newBatchSections.find(sec => getSectionQuestionsMarksSum(sec) > (parseFloat(sec.totalMarks) || 0) + 0.01);
+                    const hasSectionMarksOverflow = Boolean(overflowSec);
+
+                    return (
+                      <button
+                        type="button"
+                        onClick={handleSaveBatchForPaper}
+                        disabled={newBatchSaving || newBatchSections.length === 0 || hasTargetMismatch || hasSectionMarksOverflow}
+                        title={
+                          hasSectionMarksOverflow
+                            ? `In '${overflowSec.name || 'section'}', question marks sum (${getSectionQuestionsMarksSum(overflowSec)}) exceeds section Total Marks (${overflowSec.totalMarks})`
+                            : hasTargetMismatch
+                              ? `Batch totals (${totalQ} Q / ${totalM} Marks) must equal paper targets (${targetQ} Q / ${maxM} Marks)`
+                              : ''
+                        }
+                        className="flex items-center gap-2 px-5 py-2 bg-teal-700 text-white rounded-lg text-sm font-bold hover:bg-teal-800 disabled:opacity-50 disabled:cursor-not-allowed transition-all cursor-pointer shadow-xs"
+                      >
+                        {newBatchSaving ? (
+                          <>
+                            <div className="w-3.5 h-3.5 border-2 border-white/40 border-t-white rounded-full animate-spin" />
+                            Saving New Batch...
+                          </>
+                        ) : (
+                          <>
+                            <Save size={14} />
+                            {editingSectionId ? 'Save New Batch & Link to Paper' : 'Save & Link Batch to Paper'}
+                          </>
+                        )}
+                      </button>
+                    );
+                  })()}
                 </div>
               </div>
             </div>
@@ -2990,7 +3263,7 @@ export default function SectionConfig() {
 
         {/* ── Duplicate Batch Warning Modal ── */}
         {duplicateBatchWarning && (
-          <div className="fixed inset-0 z-60 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in duration-200">
+          <div className="fixed inset-0 z-[80] bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in duration-200">
             <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-amber-200 animate-in zoom-in-95 duration-200">
               <div className="w-12 h-12 rounded-xl bg-amber-100 text-amber-700 flex items-center justify-center mx-auto mb-4 shadow-2xs">
                 <AlertCircle size={26} />
@@ -3093,7 +3366,7 @@ export default function SectionConfig() {
           const currentPaperBatchId = sections.length > 0 ? (sections[0]?.batchId || null) : null;
 
           return (
-            <div className="fixed inset-0 z-50 flex items-center justify-center bg-gray-900/50 backdrop-blur-xs p-4 animate-in fade-in duration-200">
+            <div className="fixed inset-0 z-[90] flex items-center justify-center bg-gray-900/50 backdrop-blur-xs p-4 animate-in fade-in duration-200">
               <div className="bg-white rounded-2xl w-full max-w-3xl shadow-2xl animate-in zoom-in-95 duration-200 overflow-hidden border border-gray-100 flex flex-col max-h-[90vh]">
                 {/* Modal Header */}
                 <div className="px-5 py-3.5 sm:px-6 sm:py-4 border-b border-gray-100 flex items-center justify-between bg-teal-50/40 shrink-0">

@@ -44,10 +44,12 @@ const Sidebar = () => {
     if (hasPermission("READ_SUBJECT")) {
       items.push({ icon: <BookOpen size={20} />, label: 'Subjects', path: isAdmin ? '/admin/subjects' : '/subjects' });
     }
+    const canReadProjects = isAdmin || hasPermission("READ_PROJECT");
+
     if (hasPermission("READ_SESSION") || hasPermission("READ_PROJECT")) {
       items.push({ icon: <Calendar size={20} />, label: 'Sessions & Projects', path: isAdmin ? '/admin/sessions' : '/sessions' });
     }
-    if (hasPermission("READ_PAPER")) {
+    if (hasPermission("READ_PAPER") && canReadProjects) {
       items.push({ icon: <FileText size={20} />, label: 'Papers', path: papersPath });
     }
     if (hasPermission("MANAGE_SECTIONS")) {
@@ -57,13 +59,15 @@ const Sidebar = () => {
       items.push({ icon: <Layers size={20} />, label: 'Question Types', path: isAdmin ? '/admin/question-types' : '/question-types' });
     }
     if (hasPermission("READ_ALLOCATION")) {
-      items.push({ icon: <Zap size={20} />, label: 'Script Allocation', path: allocationPath });
+      if (isAdmin || (isCoordinator && canReadProjects)) {
+        items.push({ icon: <Zap size={20} />, label: 'Script Allocation', path: allocationPath });
+      }
       items.push({ icon: <FileCheck size={20} />, label: 'Paper Requests', path: isAdmin ? '/admin/paper-requests' : '/paper-requests' });
     }
     if (hasPermission("READ_SCRIPT")) {
       items.push({ icon: <FileText size={20} />, label: 'Scripts', path: '/scripts' });
     }
-    if (hasPermission("VIEW_REPORTS")) {
+    if (hasPermission("VIEW_REPORTS") && canReadProjects) {
       items.push({ icon: <BarChart3 size={20} />, label: 'Reports', path: '/reports' });
     }
     if (hasPermission("READ_USER")) {
