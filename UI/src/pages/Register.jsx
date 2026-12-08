@@ -176,7 +176,7 @@ const Register = () => {
       try {
         const data = await subjectService.getSubjectByUniversity(
           formData.universityId,
-          { pageSize: 0 }
+          { pageSize: 200, isActive: true }
         );
         const list = Array.isArray(data) ? data : (data?.items || []);
         setSubjects(list);
