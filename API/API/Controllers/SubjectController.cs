@@ -184,6 +184,7 @@ namespace API.Controllers
             }
         }
         [HttpGet("University")]
+        [AllowAnonymous]
         public async Task<IActionResult> GetSubjectByUniversity(
             [FromQuery] int universityId,
             [FromQuery] int page = 1,

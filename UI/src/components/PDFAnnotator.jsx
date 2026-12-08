@@ -17,11 +17,13 @@ const PDFAnnotator = forwardRef(({ onAnnotationsChange, currentQuestion, current
   const [tool, setTool] = useState(null);
   const [color, setColor] = useState('#FF0000');
   const [lineWidth, setLineWidth] = useState(2);
-  const [annoSize, setAnnoSize] = useState(18);
-  const [annoBold, setAnnoBold] = useState(false);
+  const [annoSize, setAnnoSize] = useState(48);
+  const [annoBold, setAnnoBold] = useState(true);
   const [annoItalic, setAnnoItalic] = useState(false);
-  const DEFAULT_MARK_ANNO_SIZE = 28;
+  const DEFAULT_MARK_ANNO_SIZE = 48;
   const DEFAULT_MARK_ANNO_BOLD = true;
+  const FIXED_MARK_SYMBOL_SIZE = 18;
+  const isMarkAnno = (anno) => Boolean(anno?.questionId && (anno.marks !== undefined || anno.isSkipped));
   const [selectedText, setSelectedText] = useState('');
   const canvasContextRef = useRef(null);
   const [imageSource, setImageSource] = useState(null);
@@ -458,6 +460,10 @@ const PDFAnnotator = forwardRef(({ onAnnotationsChange, currentQuestion, current
         const qKey = item.questionMasterId ? `m_${item.questionMasterId}` : String(item.questionId).toLowerCase();
         if (!seenQuestionIds.has(qKey)) {
           seenQuestionIds.add(qKey);
+          if (!item.styleCustomized) {
+            item.size = DEFAULT_MARK_ANNO_SIZE;
+            item.bold = DEFAULT_MARK_ANNO_BOLD;
+          }
           result.push(item);
         }
         // Older duplicates of this question mark are omitted
@@ -783,7 +789,9 @@ const PDFAnnotator = forwardRef(({ onAnnotationsChange, currentQuestion, current
         const measuredW = Math.max(40 * zoom, context.measureText(selectedAnno.text || '').width);
         context.strokeRect(px - 6 * zoom, py - tSize, measuredW + 12 * zoom, tSize + 10 * zoom);
       } else {
-        const halfBox = Math.max(15, selectedAnno.size ? selectedAnno.size * 1.55 : (selectedAnno.lineWidth || 2) * 10 + 4) * zoom;
+        const halfBox = (isMarkAnno(selectedAnno)
+          ? FIXED_MARK_SYMBOL_SIZE * 1.55
+          : Math.max(15, selectedAnno.size ? selectedAnno.size * 1.55 : (selectedAnno.lineWidth || 2) * 10 + 4)) * zoom;
         context.strokeRect(px - halfBox, py - halfBox, halfBox * 2, halfBox * 2);
       }
       context.setLineDash([]);
@@ -911,9 +919,12 @@ const PDFAnnotator = forwardRef(({ onAnnotationsChange, currentQuestion, current
 
   const drawAnnotation = (ctx, anno, drawZoom = zoom) => {
     if (!anno || anno.isSkipped) return;
+    const isMark = isMarkAnno(anno);
     const baseLineWidth = anno.lineWidth || 2;
     const effectiveLineWidth = anno.bold ? Math.max(baseLineWidth * 1.75, baseLineWidth + 1.5) : baseLineWidth;
-    const symbolSize = (anno.size ? anno.size * 1.35 : baseLineWidth * 10) * drawZoom;
+    const symbolSize = (isMark
+      ? FIXED_MARK_SYMBOL_SIZE * 1.35
+      : (anno.size ? anno.size * 1.35 : baseLineWidth * 10)) * drawZoom;
 
     ctx.strokeStyle = anno.color;
     ctx.fillStyle = anno.color;
@@ -1144,8 +1155,7 @@ const PDFAnnotator = forwardRef(({ onAnnotationsChange, currentQuestion, current
           const totalW = BADGE_R * 2 + BADGE_GAP + estimatedTextW + PILL_PAD_X * 2;
           const totalH = Math.max(BADGE_R * 2, FONT_SIZE) + PILL_PAD_Y * 2;
 
-          const baseLw = anno.lineWidth || 2;
-          const symSz = (anno.size ? anno.size * 1.35 : baseLw * 10) * zoom;
+          const symSz = (FIXED_MARK_SYMBOL_SIZE * 1.35) * zoom;
           const px = anno.x * zoom;
           const py = anno.y * zoom;
           const pillRight = px + 4 * pillScale;
@@ -1168,8 +1178,8 @@ const PDFAnnotator = forwardRef(({ onAnnotationsChange, currentQuestion, current
   const selectExistingAnnotation = (item) => {
     setSelectedAnno(item);
     if (item && item.type !== 'blank_page') {
-      setAnnoSize(item.fontSize || item.size || (item.type === 'text' ? 16 : 18));
-      setAnnoBold(item.bold !== undefined ? Boolean(item.bold) : (item.type === 'text'));
+      setAnnoSize(item.fontSize || item.size || (item.type === 'text' ? 16 : DEFAULT_MARK_ANNO_SIZE));
+      setAnnoBold(item.bold !== undefined ? Boolean(item.bold) : true);
       setAnnoItalic(Boolean(item.italic));
       if (item.color) setColor(item.color);
       if (item.lineWidth) setLineWidth(item.lineWidth);
@@ -1448,6 +1458,8 @@ const PDFAnnotator = forwardRef(({ onAnnotationsChange, currentQuestion, current
     // If already exists, update its position to right-click location and open to edit
     const targetAnno = existing ? {
       ...existing,
+      size: existing.styleCustomized ? (existing.size || DEFAULT_MARK_ANNO_SIZE) : DEFAULT_MARK_ANNO_SIZE,
+      bold: existing.styleCustomized ? (existing.bold !== undefined ? existing.bold : DEFAULT_MARK_ANNO_BOLD) : DEFAULT_MARK_ANNO_BOLD,
       x, y,
       page: currentPage,
       stepName: activeSectionName
@@ -1829,6 +1841,9 @@ const PDFAnnotator = forwardRef(({ onAnnotationsChange, currentQuestion, current
 
     if (selectedAnno && selectedAnno.type !== 'blank_page') {
       const updatedPatch = { ...patch };
+      if (patch.size !== undefined || patch.bold !== undefined) {
+        updatedPatch.styleCustomized = true;
+      }
       if (selectedAnno.type === 'text' && patch.size !== undefined) {
         updatedPatch.fontSize = patch.size;
       }
@@ -2764,11 +2779,11 @@ const PDFAnnotator = forwardRef(({ onAnnotationsChange, currentQuestion, current
               const isPenSelected = selectedAnno.type === 'pen';
               const currentSizeVal = isPenSelected
                 ? (selectedAnno.lineWidth || lineWidth)
-                : (selectedAnno.fontSize || selectedAnno.size || (selectedAnno.type === 'text' ? 16 : 18));
+                : (selectedAnno.fontSize || selectedAnno.size || (selectedAnno.type === 'text' ? 16 : DEFAULT_MARK_ANNO_SIZE));
               const minSizeVal = isPenSelected ? 1 : 10;
               const maxSizeVal = isPenSelected ? 20 : 48;
               const stepVal = isPenSelected ? 1 : 2;
-              const isBoldSelected = selectedAnno.bold !== undefined ? Boolean(selectedAnno.bold) : (selectedAnno.type === 'text');
+              const isBoldSelected = selectedAnno.bold !== undefined ? Boolean(selectedAnno.bold) : true;
               const isItalicSelected = Boolean(selectedAnno.italic);
 
               const scaledW = (canvasSize.width || 800) * zoom;
@@ -2791,7 +2806,9 @@ const PDFAnnotator = forwardRef(({ onAnnotationsChange, currentQuestion, current
                 anchorTopY = Math.min(...ys) - 8;
                 anchorBottomY = Math.max(...ys) + 10;
               } else {
-                const halfSym = Math.max(15, selectedAnno.size ? selectedAnno.size * 1.35 : (selectedAnno.lineWidth || 2) * 10) * zoom;
+                const halfSym = (isMarkAnno(selectedAnno)
+                  ? FIXED_MARK_SYMBOL_SIZE * 1.35
+                  : Math.max(15, selectedAnno.size ? selectedAnno.size * 1.35 : (selectedAnno.lineWidth || 2) * 10)) * zoom;
                 anchorCenterX = (selectedAnno.x || 0) * zoom;
                 anchorTopY = (selectedAnno.y || 0) * zoom - halfSym - 6;
                 anchorBottomY = (selectedAnno.y || 0) * zoom + halfSym + 10;
