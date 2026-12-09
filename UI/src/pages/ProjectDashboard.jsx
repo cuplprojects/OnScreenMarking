@@ -13,8 +13,7 @@ import {
   Search,
   Sliders,
   X,
-  PieChart,
-  Loader2
+  PieChart
 } from 'lucide-react';
 import { useTable } from '../services/tableService';
 import TablePagination from '../components/TablePagination';
@@ -27,7 +26,7 @@ import ColumnFilter from '../components/ColumnFilter';
 import message from '../services/messageService';
 import PapersManagement from './PapersManagement';
 import ScriptAllocation from './ScriptAllocation';
-import Attendance from './Attendance';
+// import Attendance from './Attendance';
 
 const getInitialsAvatar = (name) => {
   const initial = (name || 'U').trim().charAt(0).toUpperCase() || 'U';
@@ -104,45 +103,10 @@ export default function ProjectDashboard() {
 
   // Selected Paper for Interactive Right Charts
   const [selectedPaper, setSelectedPaper] = useState(null);
-  const [projectPaperOptions, setProjectPaperOptions] = useState([]);
-  const [graphPaperLoading, setGraphPaperLoading] = useState(false);
   const [isBulkAutoAllocating, setIsBulkAutoAllocating] = useState(false);
 
   // Synced active paper with freshest data from papers list
   const activePaper = selectedPaper ? (papers.find(p => p.paperId === selectedPaper.paperId) || selectedPaper) : null;
-
-  const handleGraphPaperSelect = async (paperIdValue) => {
-    if (!paperIdValue) {
-      setSelectedPaper(null);
-      return;
-    }
-
-    const targetId = parseInt(paperIdValue, 10);
-    const inTable = papers.find(p => p.paperId === targetId);
-    if (inTable) {
-      setSelectedPaper(inTable);
-      return;
-    }
-
-    const opt = projectPaperOptions.find(o => o.paperId === targetId);
-    if (!projectId || !opt) return;
-
-    try {
-      setGraphPaperLoading(true);
-      const res = await apiCall(
-        `/papers/dashboard-stats?projectId=${projectId}&paperCode=${encodeURIComponent(opt.paperCode || '')}&page=1&pageSize=100`,
-        { hideErrorToast: true }
-      );
-      const matched = res?.items?.find(p => p.paperId === targetId);
-      if (matched) {
-        setSelectedPaper(matched);
-      }
-    } catch (err) {
-      console.error('Failed to load paper stats for chart:', err);
-    } finally {
-      setGraphPaperLoading(false);
-    }
-  };
 
   const handleSelectAll = (e) => {
     if (e.target.checked) {
@@ -252,11 +216,7 @@ export default function ProjectDashboard() {
     setSelectedPaper(null);
     if (projectId) {
       fetchProjectStats();
-      apiCall(`/papers/options?projectId=${projectId}`, { hideErrorToast: true })
-        .then(opts => setProjectPaperOptions(Array.isArray(opts) ? opts : []))
-        .catch(() => setProjectPaperOptions([]));
     } else {
-      setProjectPaperOptions([]);
       setError(null);
       setLoading(false);
     }
@@ -631,25 +591,7 @@ export default function ProjectDashboard() {
                           ? paper.assignedExaminers 
                           : (paper.expertsCount > 0 ? [{ id: 1, name: `${paper.expertsCount} Assigned` }] : []);
 
-                        // Determine current pipeline stage
-                        let currentStage = 1;
                         const isConfigured = paper.isSectionsConfigured && paper.configuredMarks === paper.maxMarks;
-                        const hasExaminers = (paper.expertsCount || 0) > 0;
-
-                        if (isConfigured) {
-                          if (!hasExaminers) {
-                            currentStage = 2;
-                          } else if (paper.pendingScripts > 0) {
-                            currentStage = 3;
-                          } else if (paper.totalScripts > 0) {
-                            currentStage = paper.completedScripts === paper.totalScripts ? 5 : 4;
-                          } else {
-                            currentStage = 3;
-                          }
-                        }
-
-                        const isAllocateDisabled = currentStage < 3 || paper.pendingScripts <= 0;
-                        const isAssignDisabled = currentStage < 2;
 
                         return (
                           <tr 
@@ -728,103 +670,34 @@ export default function ProjectDashboard() {
                                 <span className="text-[11px] text-gray-400 font-medium italic">Not Assigned</span>
                               )}
                             </td>
-                            <td onClick={(e) => e.stopPropagation()} className={`sticky right-0 z-10 group-hover:z-30 hover:z-30 focus-within:z-30 px-3 py-1.5 text-center whitespace-nowrap w-28 min-w-[110px] shadow-[-4px_0_6px_-2px_rgba(0,0,0,0.06)] border-l border-gray-100 ${activePaper?.paperId === paper.paperId ? 'bg-teal-50/80' : 'bg-white group-hover:bg-gray-50'}`}>
-                              <div className="flex items-center justify-center gap-1.5">
-                                {/* Allocate Scripts Button */}
-                                <div className="relative group/tooltip inline-block">
-                                  {!isAllocateDisabled ? (
-                                    <Link 
-                                      to={userType === 'admin'
-                                        ? `/admin/allocate-scripts?projectId=${encryptedProjectId}&paperId=${encryptId(paper.paperId)}`
-                                        : `/allocate-scripts?projectId=${encryptedProjectId}&paperId=${encryptId(paper.paperId)}`}
-                                      
-                                      className="p-1.5 text-teal-700 bg-teal-50 hover:bg-teal-100 border border-teal-200/80 rounded-lg transition-all block shadow-2xs"
-                                    >
-                                      <Zap size={14} />
-                                    </Link>
-                                  ) : (
-                                    <button
-                                      disabled
-                                      className="p-1.5 text-gray-300 bg-gray-50 border border-gray-200/60 rounded-lg cursor-not-allowed block shadow-2xs"
-                                      
-                                    >
-                                      <Zap size={14} />
-                                    </button>
-                                  )}
-                                  <div className={`absolute ${isTopRow ? "top-full mt-2" : "bottom-full mb-2"} right-0 px-2.5 py-1.5 bg-gray-900 text-white text-[10px] rounded-lg shadow-xl opacity-0 invisible group-hover/tooltip:opacity-100 group-hover/tooltip:visible transition-all whitespace-nowrap z-50 pointer-events-none text-left`}>
-                                    <div className="font-bold text-gray-100 flex items-center gap-1">
-                                      <Zap size={10} className="text-teal-400" /> Allocate Scripts
-                                    </div>
-                                    <div className="text-[9px] text-gray-300 font-normal mt-0.5">
-                                      {!isAllocateDisabled
-                                        ? (paper.pendingScripts > 0 ? `Allocate ${paper.pendingScripts} pending script${paper.pendingScripts > 1 ? 's' : ''}` : "Allocate scripts to examiners")
-                                        : (currentStage < 3 ? "Complete previous stages first" : "No pending scripts to allocate")}
-                                    </div>
-                                    <div className={`absolute ${isTopRow ? "bottom-full border-b-gray-900" : "top-full border-t-gray-900"} right-3 border-4 border-transparent`}></div>
-                                  </div>
-                                </div>
-
-                                {/* Configure Sections Button */}
-                                {hasPermission('MANAGE_SECTIONS') && (
+                            <td onClick={(e) => e.stopPropagation()} className={`sticky right-0 z-10 group-hover:z-30 hover:z-30 focus-within:z-30 px-3 py-1.5 text-center whitespace-nowrap w-24 min-w-[90px] shadow-[-4px_0_6px_-2px_rgba(0,0,0,0.06)] border-l border-gray-100 ${activePaper?.paperId === paper.paperId ? 'bg-teal-50/80' : 'bg-white group-hover:bg-gray-50'}`}>
+                              <div className="flex items-center justify-center">
+                                {(hasPermission('MANAGE_SECTIONS') || hasPermission('UPDATE_PAPER') || hasPermission('CREATE_PAPER')) && (
                                   <div className="relative group/tooltip inline-block">
-                                    <Link 
-                                      to={userType === 'admin'
-                                        ? `/admin/section-config?projectId=${encryptedProjectId}&subjectId=${encryptId(paper.subjectId || 0)}&paperId=${encryptId(paper.paperId)}&from=papers`
-                                        : `/section-config?projectId=${encryptedProjectId}&subjectId=${encryptId(paper.subjectId || 0)}&paperId=${encryptId(paper.paperId)}&from=papers`}
-                                      
-                                      className="p-1.5 text-indigo-700 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200/80 rounded-lg transition-all block shadow-2xs"
+                                    <button
+                                      type="button"
+                                      onClick={(e) => {
+                                        e.preventDefault();
+                                        e.stopPropagation();
+                                        const newParams = new URLSearchParams(searchParams);
+                                        newParams.set('tab', 'papers');
+                                        newParams.set('editPaperId', encryptId(paper.paperId));
+                                        const basePath = userType === 'admin' ? '/admin/project-dashboard' : '/project-dashboard';
+                                        navigate(`${basePath}?${newParams.toString()}`);
+                                      }}
+                                      aria-label={`Configure ${paper.paperCode || 'paper'}`}
+                                      className="p-1.5 text-indigo-700 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200/80 rounded-lg transition-all block shadow-2xs cursor-pointer"
                                     >
                                       <Layers size={14} />
-                                    </Link>
+                                    </button>
                                     <div className={`absolute ${isTopRow ? "top-full mt-2" : "bottom-full mb-2"} right-0 px-2.5 py-1.5 bg-gray-900 text-white text-[10px] rounded-lg shadow-xl opacity-0 invisible group-hover/tooltip:opacity-100 group-hover/tooltip:visible transition-all whitespace-nowrap z-50 pointer-events-none text-left`}>
                                       <div className="font-bold text-gray-100 flex items-center gap-1">
-                                        <Layers size={10} className="text-indigo-400" /> {!isConfigured ? "Configure Sections" : "Edit Sections"}
+                                        <Layers size={10} className="text-indigo-400" /> Configure Paper
                                       </div>
                                       <div className="text-[9px] text-gray-300 font-normal mt-0.5">
                                         {!isConfigured
-                                          ? (!paper.isSectionsConfigured ? "Create sections & set max marks" : `Balance marks: ${paper.configuredMarks}/${paper.maxMarks}`)
-                                          : `Sections configured (${paper.configuredMarks} marks)`}
-                                      </div>
-                                      <div className={`absolute ${isTopRow ? "bottom-full border-b-gray-900" : "top-full border-t-gray-900"} right-3 border-4 border-transparent`}></div>
-                                    </div>
-                                  </div>
-                                )}
-                                
-                                {/* Assign Examiners Button */}
-                                {hasPermission('CREATE_ALLOCATION') && (
-                                  <div className="relative group/tooltip inline-block">
-                                    {!isAssignDisabled ? (
-                                      <button
-                                        onClick={(e) => {
-                                          e.preventDefault();
-                                          navigate(
-                                            userType === 'admin'
-                                              ? `/admin/papers?projectId=${encryptedProjectId}&action=assign&paperId=${encryptId(paper.paperId)}`
-                                              : `/papers?projectId=${encryptedProjectId}&action=assign&paperId=${encryptId(paper.paperId)}`
-                                          );
-                                        }}
-                                        
-                                        className="p-1.5 text-orange-700 bg-orange-50 hover:bg-orange-100 border border-orange-200/80 rounded-lg transition-all block shadow-2xs cursor-pointer"
-                                      >
-                                        <Users size={14} />
-                                      </button>
-                                    ) : (
-                                      <button
-                                        disabled
-                                        className="p-1.5 text-gray-300 bg-gray-50 border border-gray-200/60 rounded-lg cursor-not-allowed block shadow-2xs"
-                                        
-                                      >
-                                        <Users size={14} />
-                                      </button>
-                                    )}
-                                    <div className={`absolute ${isTopRow ? "top-full mt-2" : "bottom-full mb-2"} right-0 px-2.5 py-1.5 bg-gray-900 text-white text-[10px] rounded-lg shadow-xl opacity-0 invisible group-hover/tooltip:opacity-100 group-hover/tooltip:visible transition-all whitespace-nowrap z-50 pointer-events-none text-left`}>
-                                      <div className="font-bold text-gray-100 flex items-center gap-1">
-                                        <Users size={10} className="text-orange-400" /> Assign Examiners
-                                      </div>
-                                      <div className="text-[9px] text-gray-300 font-normal mt-0.5">
-                                        {!isAssignDisabled
-                                          ? ((paper.expertsCount || 0) > 0 ? `${paper.expertsCount} examiner${paper.expertsCount > 1 ? 's' : ''} assigned` : "Assign examiners to paper")
-                                          : "Configure sections first"}
+                                          ? (!paper.isSectionsConfigured ? "Open edit panel & configure sections" : `Balance marks: ${paper.configuredMarks}/${paper.maxMarks}`)
+                                          : `Sections configured (${paper.configuredMarks} marks) — Click to edit`}
                                       </div>
                                       <div className={`absolute ${isTopRow ? "bottom-full border-b-gray-900" : "top-full border-t-gray-900"} right-3 border-4 border-transparent`}></div>
                                     </div>
@@ -901,27 +774,6 @@ export default function ProjectDashboard() {
                         {currentTotal} Scripts
                       </span>
                     </div>
-                  </div>
-
-                  {/* Paper Code & Name Filter Dropdown */}
-                  <div className="mb-3 flex items-center gap-1.5">
-                    <select
-                      value={activePaper ? String(activePaper.paperId) : ''}
-                      onChange={(e) => handleGraphPaperSelect(e.target.value)}
-                      disabled={graphPaperLoading}
-                      aria-label="Filter graph by paper code"
-                      className="w-full px-2.5 py-1.5 bg-gray-50 hover:bg-gray-100/70 border border-gray-200 rounded-lg text-[11px] font-bold text-gray-800 outline-none focus:ring-2 focus:ring-teal-500/20 focus:border-teal-600 transition-all cursor-pointer truncate"
-                    >
-                      <option value="">All Papers (Overall Project)</option>
-                      {(projectPaperOptions.length > 0 ? projectPaperOptions : papers).map(opt => (
-                        <option key={opt.paperId} value={String(opt.paperId)}>
-                          {opt.paperCode}{opt.paperName ? ` - ${opt.paperName}` : ''}
-                        </option>
-                      ))}
-                    </select>
-                    {graphPaperLoading && (
-                      <Loader2 size={14} className="animate-spin text-teal-600 shrink-0" />
-                    )}
                   </div>
 
                   {/* SVG Donut Chart */}
@@ -1024,7 +876,7 @@ export default function ProjectDashboard() {
 
             {activeTab === 'papers' && <PapersManagement isTab={true} />}
             {activeTab === 'allocations' && <ScriptAllocation isTab={true} />}
-            {activeTab === 'attendance' && <Attendance isTab={true} />}
+            {/* {activeTab === 'attendance' && <Attendance isTab={true} />} */}
           </>
         )}
       </div>

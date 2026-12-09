@@ -158,8 +158,8 @@ export default function Reports() {
   const targetUniversityId = urlUniversityId ? Number(urlUniversityId) : null;
 
   // ── Report Type ─────────────────────────────────────────────────────────────
-  // Types: 'archive-projects' (default), 'active-projects', 'department', 'examiner'
-  const initialType = searchParams.get('type') || 'archive-projects';
+  // Types: 'active-projects' (default), 'archive-projects', 'department', 'examiner'
+  const initialType = searchParams.get('type') || 'active-projects';
   const [reportType, setReportType] = useState(initialType);
 
   // ── Projects Dropdown State ────────────────────────────────────────────────
@@ -856,8 +856,8 @@ export default function Reports() {
               }}
               className="appearance-none bg-gray-50 hover:bg-gray-100 text-gray-800 text-xs font-bold pl-3 pr-8 py-2 rounded-xl border border-gray-200 focus:outline-none focus:ring-2 focus:ring-teal-500/20 focus:border-teal-500 transition-all cursor-pointer shadow-2xs"
             >
-              <option value="archive-projects">Archive Projects Report</option>
               <option value="active-projects">Active Projects Report</option>
+              <option value="archive-projects">Archive Projects Report</option>
               <option value="department">Department Summary</option>
               <option value="examiner">Examiner Statistics</option>
             </select>
