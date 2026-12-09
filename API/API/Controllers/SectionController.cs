@@ -114,6 +114,20 @@ namespace API.Controllers
 
                 var totalBatches = await distinctBatchesQuery.CountAsync();
 
+                // If no data found, return empty response immediately
+                if (totalBatches == 0)
+                {
+                    return Ok(new
+                    {
+                        items = new List<object>(),
+                        totalCount = 0,
+                        totalBatches = 0,
+                        page = page,
+                        pageSize = pageSize,
+                        totalPages = 0
+                    });
+                }
+
                 List<int> targetBatchIds;
                 if (all || pageSize >= 100)
                 {
@@ -138,53 +152,6 @@ namespace API.Controllers
                 else
                 {
                     masters = masters.OrderBy(m => m.BatchId).ThenBy(m => m.StartQuestion).ToList();
-                }
-
-                if (!masters.Any() && totalBatches == 0)
-                {
-                    var defaultMasters = new List<SectionMaster>
-                    {
-                        new SectionMaster
-                        {
-                            BatchId = 1,
-                            Name = "Section A",
-                            Description = "Multiple Choice Questions",
-                            StartQuestion = 1,
-                            EndQuestion = 10,
-                            TotalQuestions = 10,
-                            TotalMarks = 20,
-                            MaxQuestionsToAttempt = 10,
-                            CreatedAt = DateTime.UtcNow
-                        },
-                        new SectionMaster
-                        {
-                            BatchId = 1,
-                            Name = "Section B",
-                            Description = "Short Answer Questions",
-                            StartQuestion = 11,
-                            EndQuestion = 15,
-                            TotalQuestions = 5,
-                            TotalMarks = 30,
-                            MaxQuestionsToAttempt = 5,
-                            CreatedAt = DateTime.UtcNow
-                        },
-                        new SectionMaster
-                        {
-                            BatchId = 1,
-                            Name = "Section C",
-                            Description = "Long Answer Questions",
-                            StartQuestion = 16,
-                            EndQuestion = 20,
-                            TotalQuestions = 5,
-                            TotalMarks = 50,
-                            MaxQuestionsToAttempt = 3,
-                            CreatedAt = DateTime.UtcNow
-                        }
-                    };
-                    _context.SectionMasters.AddRange(defaultMasters);
-                    await _context.SaveChangesAsync();
-                    masters = defaultMasters;
-                    totalBatches = 1;
                 }
 
                 // Load all QuestionMasters corresponding to these masters' BatchIds
@@ -259,13 +226,8 @@ namespace API.Controllers
                             }
 
                             decimal questionMarks = q.Marks > 0 ? q.Marks : qMarks;
-                            bool isOptional = !string.IsNullOrEmpty(q.Group) || (m.MaxQuestionsToAttempt > 0 && m.MaxQuestionsToAttempt < m.TotalQuestions);
-                            string groupCode = q.Group;
-                            
-                            if (m.MaxQuestionsToAttempt > 0 && m.MaxQuestionsToAttempt < m.TotalQuestions && string.IsNullOrEmpty(groupCode))
-                            {
-                                groupCode = $"{m.Name}-Optional";
-                            }
+                            bool isOptional = !string.IsNullOrEmpty(q.Group);
+                            string? groupCode = q.Group;
 
                             return new
                             {
@@ -312,7 +274,9 @@ namespace API.Controllers
             }
             catch (Exception ex)
             {
-                return StatusCode(500, new { success = false, message = "An unexpected error occurred while processing your request." });
+                Console.WriteLine($"ERROR in GetSectionMasters: {ex.Message}");
+                Console.WriteLine($"StackTrace: {ex.StackTrace}");
+                return StatusCode(500, new { success = false, message = "An unexpected error occurred while processing your request.", error = ex.Message });
             }
         }
 
@@ -384,6 +348,14 @@ namespace API.Controllers
                     .Take(allowedSlots)
                     .Sum();
             }
+            else if (dto.MaxQuestionsToAttempt > 0 && (compulsoryByQNo.Count + groupedByCode.Count) > dto.MaxQuestionsToAttempt)
+            {
+                int allowedCompulsorySlots = Math.Max(0, dto.MaxQuestionsToAttempt - groupedByCode.Count);
+                compulsorySum = compulsoryByQNo.Values
+                    .OrderByDescending(m => m)
+                    .Take(allowedCompulsorySlots)
+                    .Sum();
+            }
 
             return Math.Round(compulsorySum + groupSum + standaloneSum, 2, MidpointRounding.AwayFromZero);
         }
@@ -396,10 +368,52 @@ namespace API.Controllers
             if (dto.Questions.Any(q => q.Marks < 0))
                 return $"Question marks cannot be negative in section '{dto.Name}'";
 
+            int distinctCount = dto.Questions
+                .Select(q => (q.QuestionNo ?? string.Empty).Trim().ToUpper())
+                .Where(q => !string.IsNullOrEmpty(q))
+                .Distinct()
+                .Count();
+
+            if (distinctCount > 0 && dto.MaxQuestionsToAttempt > distinctCount)
+                return $"Max Attempt ({dto.MaxQuestionsToAttempt}) cannot exceed total distinct questions ({distinctCount}) in section '{dto.Name}'.";
+
+            var grouped = dto.Questions
+                .Where(q => !string.IsNullOrWhiteSpace(q.OptionalGroupCode))
+                .GroupBy(q => q.OptionalGroupCode!.Trim().ToUpper());
+
+            foreach (var grp in grouped)
+            {
+                var questionAggregates = grp
+                    .GroupBy(q => (q.QuestionNo ?? string.Empty).Trim().ToUpper())
+                    .Select(g => new
+                    {
+                        QuestionNo = g.First().QuestionNo,
+                        TotalMarks = Math.Round(g.Sum(x => x.Marks), 2, MidpointRounding.AwayFromZero),
+                        Parts = g.Where(x => !string.IsNullOrWhiteSpace(x.Part) && x.Part != "Part").Select(x => x.Part).ToList()
+                    })
+                    .ToList();
+
+                if (questionAggregates.Count > 1)
+                {
+                    var first = questionAggregates[0];
+                    var second = questionAggregates.FirstOrDefault(x => Math.Abs(x.TotalMarks - first.TotalMarks) > 0.001m);
+                    if (second != null)
+                    {
+                        var q1Label = first.Parts.Any() ? $"Q{first.QuestionNo} ({string.Join(", ", first.Parts)})" : $"Q{first.QuestionNo}";
+                        var q2Label = second.Parts.Any() ? $"Q{second.QuestionNo} ({string.Join(", ", second.Parts)})" : $"Q{second.QuestionNo}";
+                        return $"Questions in Optional Group '{grp.Key}' in section '{dto.Name}' must have the same total marks. {q1Label} has {first.TotalMarks}m, but {q2Label} has {second.TotalMarks}m.";
+                    }
+                }
+            }
+
             decimal effectiveMarks = CalculateEffectiveSectionMarks(dto);
             decimal sectionTotal = Math.Round(dto.TotalMarks, 2, MidpointRounding.AwayFromZero);
-            if (effectiveMarks > sectionTotal + 0.01m)
-                return $"Effective question marks ({effectiveMarks}) exceed section total marks ({sectionTotal}) in '{dto.Name}'";
+            if (Math.Abs(effectiveMarks - sectionTotal) > 0.01m)
+            {
+                if (effectiveMarks > sectionTotal + 0.01m)
+                    return $"Effective question marks ({effectiveMarks}) exceed section total marks ({sectionTotal}) in '{dto.Name}'. Both must be equal.";
+                return $"Effective question marks ({effectiveMarks}) are less than section total marks ({sectionTotal}) in '{dto.Name}'. Both must be equal.";
+            }
 
             return null;
         }
@@ -514,42 +528,12 @@ namespace API.Controllers
                     return BadRequest(new { success = false, message = $"Duplicate section name '{duplicateInList.Key}' found in the submitted batch" });
                 }
 
-                // Validate that questions sharing the same Optional Group have identical marks
+                // Validate group marks & exact section marks equality for every section
                 foreach (var s in dto.Sections)
                 {
-                    if (s.Questions != null && s.Questions.Any())
-                    {
-                        var grouped = s.Questions
-                            .Where(q => !string.IsNullOrWhiteSpace(q.OptionalGroupCode))
-                            .GroupBy(q => q.OptionalGroupCode.Trim().ToUpper());
-
-                        foreach (var grp in grouped)
-                        {
-                            var questionAggregates = grp
-                                .GroupBy(q => (q.QuestionNo ?? "").Trim().ToUpper())
-                                .Select(g => new {
-                                    QuestionNo = g.First().QuestionNo,
-                                    TotalMarks = Math.Round(g.Sum(x => x.Marks), 2, MidpointRounding.AwayFromZero),
-                                    Parts = g.Where(x => !string.IsNullOrWhiteSpace(x.Part) && x.Part != "Part").Select(x => x.Part).ToList()
-                                })
-                                .ToList();
-
-                            if (questionAggregates.Count > 1)
-                            {
-                                var first = questionAggregates[0];
-                                var second = questionAggregates.FirstOrDefault(x => Math.Abs(x.TotalMarks - first.TotalMarks) > 0.001m);
-                                if (second != null)
-                                {
-                                    var q1Label = first.Parts.Any() ? $"Q{first.QuestionNo} ({string.Join(", ", first.Parts)})" : $"Q{first.QuestionNo}";
-                                    var q2Label = second.Parts.Any() ? $"Q{second.QuestionNo} ({string.Join(", ", second.Parts)})" : $"Q{second.QuestionNo}";
-                                    return BadRequest(new { 
-                                        success = false, 
-                                        message = $"Questions in Optional Group '{grp.Key}' in section '{s.Name}' must have the same total marks. {q1Label} has {first.TotalMarks}m, but {q2Label} has {second.TotalMarks}m." 
-                                    });
-                                }
-                            }
-                        }
-                    }
+                    var validationError = ValidateSectionMasterMarks(s);
+                    if (validationError != null)
+                        return BadRequest(new { success = false, message = validationError });
                 }
 
                 // Check if an identical section batch with identical question masters already exists
@@ -770,6 +754,10 @@ namespace API.Controllers
                 if (string.IsNullOrWhiteSpace(dto.Name))
                     return BadRequest(new { success = false, message = "Section name is required" });
 
+                var marksError = ValidateSectionMasterMarks(dto);
+                if (marksError != null)
+                    return BadRequest(new { success = false, message = marksError });
+
                 int targetBatchId = dto.BatchId > 0 ? dto.BatchId : master.BatchId;
                 var duplicate = await _context.SectionMasters.AnyAsync(sm => sm.Id != id && sm.BatchId == targetBatchId && sm.Name.ToLower() == dto.Name.Trim().ToLower());
                 if (duplicate)
@@ -898,42 +886,12 @@ namespace API.Controllers
                 if (duplicateInList != null)
                     return BadRequest(new { success = false, message = $"Duplicate section name '{duplicateInList.Key}' found in the submitted batch" });
 
-                // Validate that questions sharing the same Optional Group have identical marks
+                // Validate group marks & exact section marks equality for every section
                 foreach (var s in dto.Sections)
                 {
-                    if (s.Questions != null && s.Questions.Any())
-                    {
-                        var grouped = s.Questions
-                            .Where(q => !string.IsNullOrWhiteSpace(q.OptionalGroupCode))
-                            .GroupBy(q => q.OptionalGroupCode.Trim().ToUpper());
-
-                        foreach (var grp in grouped)
-                        {
-                            var questionAggregates = grp
-                                .GroupBy(q => (q.QuestionNo ?? "").Trim().ToUpper())
-                                .Select(g => new {
-                                    QuestionNo = g.First().QuestionNo,
-                                    TotalMarks = Math.Round(g.Sum(x => x.Marks), 2, MidpointRounding.AwayFromZero),
-                                    Parts = g.Where(x => !string.IsNullOrWhiteSpace(x.Part) && x.Part != "Part").Select(x => x.Part).ToList()
-                                })
-                                .ToList();
-
-                            if (questionAggregates.Count > 1)
-                            {
-                                var first = questionAggregates[0];
-                                var second = questionAggregates.FirstOrDefault(x => Math.Abs(x.TotalMarks - first.TotalMarks) > 0.001m);
-                                if (second != null)
-                                {
-                                    var q1Label = first.Parts.Any() ? $"Q{first.QuestionNo} ({string.Join(", ", first.Parts)})" : $"Q{first.QuestionNo}";
-                                    var q2Label = second.Parts.Any() ? $"Q{second.QuestionNo} ({string.Join(", ", second.Parts)})" : $"Q{second.QuestionNo}";
-                                    return BadRequest(new { 
-                                        success = false, 
-                                        message = $"Questions in Optional Group '{grp.Key}' in section '{s.Name}' must have the same total marks. {q1Label} has {first.TotalMarks}m, but {q2Label} has {second.TotalMarks}m." 
-                                    });
-                                }
-                            }
-                        }
-                    }
+                    var validationError = ValidateSectionMasterMarks(s);
+                    if (validationError != null)
+                        return BadRequest(new { success = false, message = validationError });
                 }
 
                 var existingMasters = await _context.SectionMasters

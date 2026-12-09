@@ -207,8 +207,8 @@ namespace API.Controllers
                         typeId            = qm.QuestionTypeId,
                         questionTypeId    = qm.QuestionTypeId,
                         type              = qm.Type != null ? qm.Type : "MCQ",
-                        isOptional        = !string.IsNullOrEmpty(qm.Group) || (master.MaxQuestionsToAttempt > 0 && master.MaxQuestionsToAttempt < master.TotalQuestions),
-                        optionalGroupCode = !string.IsNullOrEmpty(qm.Group) ? qm.Group : (master.MaxQuestionsToAttempt > 0 && master.MaxQuestionsToAttempt < master.TotalQuestions ? $"{master.Name}-Optional" : null)
+                        isOptional        = !string.IsNullOrEmpty(qm.Group),
+                        optionalGroupCode = qm.Group
                     })
                     .ToListAsync();
 
@@ -344,12 +344,15 @@ namespace API.Controllers
                 }
 
                 // ── SectionMaster: create or update ──────────────────────────────────
-                // Validate questions in the same Optional Group have identical total marks per question number
+                // Validate group marks & exact section marks equality
                 if (dto.Questions != null && dto.Questions.Any())
                 {
+                    if (dto.Questions.Any(q => q.Marks < 0))
+                        return BadRequest(new { success = false, message = $"Question marks cannot be negative in section '{dto.Name}'." });
+
                     var grouped = dto.Questions
                         .Where(q => !string.IsNullOrWhiteSpace(q.OptionalGroupCode))
-                        .GroupBy(q => q.OptionalGroupCode.Trim().ToUpper());
+                        .GroupBy(q => q.OptionalGroupCode!.Trim().ToUpper());
 
                     foreach (var grp in grouped)
                     {
@@ -376,6 +379,60 @@ namespace API.Controllers
                                 });
                             }
                         }
+                    }
+
+                    var groupedByCode = new Dictionary<string, Dictionary<string, decimal>>(StringComparer.OrdinalIgnoreCase);
+                    var compulsoryByQNo = new Dictionary<string, decimal>(StringComparer.OrdinalIgnoreCase);
+                    var standaloneOptByQNo = new Dictionary<string, decimal>(StringComparer.OrdinalIgnoreCase);
+                    int rIdx = 0;
+                    foreach (var q in dto.Questions)
+                    {
+                        rIdx++;
+                        string qKey = string.IsNullOrWhiteSpace(q.QuestionNo) ? $"__ROW_{rIdx}" : q.QuestionNo.Trim();
+                        string gCode = (q.OptionalGroupCode ?? string.Empty).Trim();
+                        if (!string.IsNullOrEmpty(gCode))
+                        {
+                            if (!groupedByCode.TryGetValue(gCode, out var qMap))
+                            {
+                                qMap = new Dictionary<string, decimal>(StringComparer.OrdinalIgnoreCase);
+                                groupedByCode[gCode] = qMap;
+                            }
+                            qMap[qKey] = qMap.TryGetValue(qKey, out var cur) ? cur + q.Marks : q.Marks;
+                        }
+                        else if (q.IsOptional)
+                        {
+                            standaloneOptByQNo[qKey] = standaloneOptByQNo.TryGetValue(qKey, out var cur) ? cur + q.Marks : q.Marks;
+                        }
+                        else
+                        {
+                            compulsoryByQNo[qKey] = compulsoryByQNo.TryGetValue(qKey, out var cur) ? cur + q.Marks : q.Marks;
+                        }
+                    }
+                    decimal cSum = compulsoryByQNo.Values.Sum();
+                    decimal gSum = groupedByCode.Values.Sum(qMap => qMap.Values.Max());
+                    decimal sSum = 0m;
+                    if (standaloneOptByQNo.Any())
+                    {
+                        int fixedUnits = compulsoryByQNo.Count + groupedByCode.Count;
+                        int allowed = dto.MaxQuestionsToAttempt > 0 ? Math.Max(0, dto.MaxQuestionsToAttempt - fixedUnits) : standaloneOptByQNo.Count;
+                        sSum = standaloneOptByQNo.Values.OrderByDescending(m => m).Take(allowed).Sum();
+                    }
+                    else if (dto.MaxQuestionsToAttempt > 0 && (compulsoryByQNo.Count + groupedByCode.Count) > dto.MaxQuestionsToAttempt)
+                    {
+                        int allowedComp = Math.Max(0, dto.MaxQuestionsToAttempt - groupedByCode.Count);
+                        cSum = compulsoryByQNo.Values.OrderByDescending(m => m).Take(allowedComp).Sum();
+                    }
+                    decimal effMarks = Math.Round(cSum + gSum + sSum, 2, MidpointRounding.AwayFromZero);
+                    decimal secTot = Math.Round(dto.TotalMarks, 2, MidpointRounding.AwayFromZero);
+                    if (Math.Abs(effMarks - secTot) > 0.01m)
+                    {
+                        return BadRequest(new
+                        {
+                            success = false,
+                            message = effMarks > secTot + 0.01m
+                                ? $"Effective question marks ({effMarks}) exceed section total marks ({secTot}) in '{dto.Name}'. Both must be equal."
+                                : $"Effective question marks ({effMarks}) are less than section total marks ({secTot}) in '{dto.Name}'. Both must be equal."
+                        });
                     }
                 }
 
@@ -551,12 +608,15 @@ namespace API.Controllers
                 if (master == null)
                     return NotFound(new { success = false, message = "Section not found" });
 
-                // Validate questions in the same Optional Group have identical total marks per question number
+                // Validate group marks & exact section marks equality
                 if (dto.Questions != null && dto.Questions.Any())
                 {
+                    if (dto.Questions.Any(q => q.Marks < 0))
+                        return BadRequest(new { success = false, message = $"Question marks cannot be negative in section '{dto.Name}'." });
+
                     var grouped = dto.Questions
                         .Where(q => !string.IsNullOrWhiteSpace(q.OptionalGroupCode))
-                        .GroupBy(q => q.OptionalGroupCode.Trim().ToUpper());
+                        .GroupBy(q => q.OptionalGroupCode!.Trim().ToUpper());
 
                     foreach (var grp in grouped)
                     {
@@ -583,6 +643,60 @@ namespace API.Controllers
                                 });
                             }
                         }
+                    }
+
+                    var groupedByCode = new Dictionary<string, Dictionary<string, decimal>>(StringComparer.OrdinalIgnoreCase);
+                    var compulsoryByQNo = new Dictionary<string, decimal>(StringComparer.OrdinalIgnoreCase);
+                    var standaloneOptByQNo = new Dictionary<string, decimal>(StringComparer.OrdinalIgnoreCase);
+                    int rIdx = 0;
+                    foreach (var q in dto.Questions)
+                    {
+                        rIdx++;
+                        string qKey = string.IsNullOrWhiteSpace(q.QuestionNo) ? $"__ROW_{rIdx}" : q.QuestionNo.Trim();
+                        string gCode = (q.OptionalGroupCode ?? string.Empty).Trim();
+                        if (!string.IsNullOrEmpty(gCode))
+                        {
+                            if (!groupedByCode.TryGetValue(gCode, out var qMap))
+                            {
+                                qMap = new Dictionary<string, decimal>(StringComparer.OrdinalIgnoreCase);
+                                groupedByCode[gCode] = qMap;
+                            }
+                            qMap[qKey] = qMap.TryGetValue(qKey, out var cur) ? cur + q.Marks : q.Marks;
+                        }
+                        else if (q.IsOptional)
+                        {
+                            standaloneOptByQNo[qKey] = standaloneOptByQNo.TryGetValue(qKey, out var cur) ? cur + q.Marks : q.Marks;
+                        }
+                        else
+                        {
+                            compulsoryByQNo[qKey] = compulsoryByQNo.TryGetValue(qKey, out var cur) ? cur + q.Marks : q.Marks;
+                        }
+                    }
+                    decimal cSum = compulsoryByQNo.Values.Sum();
+                    decimal gSum = groupedByCode.Values.Sum(qMap => qMap.Values.Max());
+                    decimal sSum = 0m;
+                    if (standaloneOptByQNo.Any())
+                    {
+                        int fixedUnits = compulsoryByQNo.Count + groupedByCode.Count;
+                        int allowed = dto.MaxQuestionsToAttempt > 0 ? Math.Max(0, dto.MaxQuestionsToAttempt - fixedUnits) : standaloneOptByQNo.Count;
+                        sSum = standaloneOptByQNo.Values.OrderByDescending(m => m).Take(allowed).Sum();
+                    }
+                    else if (dto.MaxQuestionsToAttempt > 0 && (compulsoryByQNo.Count + groupedByCode.Count) > dto.MaxQuestionsToAttempt)
+                    {
+                        int allowedComp = Math.Max(0, dto.MaxQuestionsToAttempt - groupedByCode.Count);
+                        cSum = compulsoryByQNo.Values.OrderByDescending(m => m).Take(allowedComp).Sum();
+                    }
+                    decimal effMarks = Math.Round(cSum + gSum + sSum, 2, MidpointRounding.AwayFromZero);
+                    decimal secTot = Math.Round(dto.TotalMarks, 2, MidpointRounding.AwayFromZero);
+                    if (Math.Abs(effMarks - secTot) > 0.01m)
+                    {
+                        return BadRequest(new
+                        {
+                            success = false,
+                            message = effMarks > secTot + 0.01m
+                                ? $"Effective question marks ({effMarks}) exceed section total marks ({secTot}) in '{dto.Name}'. Both must be equal."
+                                : $"Effective question marks ({effMarks}) are less than section total marks ({secTot}) in '{dto.Name}'. Both must be equal."
+                        });
                     }
                 }
 

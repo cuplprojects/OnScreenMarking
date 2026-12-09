@@ -518,20 +518,59 @@ export default function SectionConfig() {
     const groupTotals = Object.values(groupedByCode).map(qMap => Math.max(...Object.values(qMap)));
     const standaloneTotals = Object.values(standaloneOptByQNo).sort((a, b) => b - a);
 
-    const compulsorySum = compulsoryTotals.reduce((s, m) => s + m, 0);
+    let compulsorySum = compulsoryTotals.reduce((s, m) => s + m, 0);
     const groupSum = groupTotals.reduce((s, m) => s + m, 0);
 
     let standaloneSum = 0;
+    const maxAttempt = parseInt(sec?.maxQuestionsToAttempt, 10);
     if (standaloneTotals.length > 0) {
-      const maxAttempt = parseInt(sec?.maxQuestionsToAttempt, 10);
       const fixedUnitsCount = compulsoryTotals.length + groupTotals.length;
       const allowedStandaloneSlots = maxAttempt > 0
         ? Math.max(0, maxAttempt - fixedUnitsCount)
         : standaloneTotals.length;
       standaloneSum = standaloneTotals.slice(0, allowedStandaloneSlots).reduce((s, m) => s + m, 0);
+    } else if (maxAttempt > 0 && (compulsoryTotals.length + groupTotals.length) > maxAttempt) {
+      const allowedCompulsorySlots = Math.max(0, maxAttempt - groupTotals.length);
+      compulsorySum = [...compulsoryTotals]
+        .sort((a, b) => b - a)
+        .slice(0, allowedCompulsorySlots)
+        .reduce((s, m) => s + m, 0);
     }
 
     return parseFloat((compulsorySum + groupSum + standaloneSum).toFixed(2));
+  };
+
+  // Validate that all distinct questions in any Optional Group share identical total marks
+  const getSectionGroupMismatch = (sec) => {
+    const groupQuestionsMap = {};
+    (sec?.questions || []).forEach(q => {
+      const code = q.optionalGroupCode ? q.optionalGroupCode.trim().toUpperCase() : '';
+      if (code) {
+        if (!groupQuestionsMap[code]) groupQuestionsMap[code] = {};
+        const qKey = String(q.questionNo || '').trim().toUpperCase();
+        if (!groupQuestionsMap[code][qKey]) {
+          groupQuestionsMap[code][qKey] = { qNo: q.questionNo, parts: [], totalMarks: 0 };
+        }
+        groupQuestionsMap[code][qKey].totalMarks += (parseFloat(q.marks) || 0);
+        if (q.part && q.part !== 'Part') {
+          groupQuestionsMap[code][qKey].parts.push(q.part);
+        }
+      }
+    });
+
+    for (const [code, qDict] of Object.entries(groupQuestionsMap)) {
+      const qList = Object.values(qDict);
+      if (qList.length > 1) {
+        const firstTotal = qList[0].totalMarks;
+        const mismatchedQ = qList.find(q => Math.abs(q.totalMarks - firstTotal) > 0.001);
+        if (mismatchedQ) {
+          const q1Label = qList[0].parts.length > 0 ? `Q${qList[0].qNo} (${qList[0].parts.join(', ')})` : `Q${qList[0].qNo}`;
+          const q2Label = mismatchedQ.parts.length > 0 ? `Q${mismatchedQ.qNo} (${mismatchedQ.parts.join(', ')})` : `Q${mismatchedQ.qNo}`;
+          return { code, q1Label, firstTotal, q2Label, secondTotal: mismatchedQ.totalMarks };
+        }
+      }
+    }
+    return null;
   };
 
   // Normalize and sort sections for the batch configure/edit modal
@@ -629,13 +668,18 @@ export default function SectionConfig() {
     
     // Skip section-level validation when editing in batch modal - only validate at batch level
     if (!editingSectionId) {
-      // Validate that sum of question marks equals section total marks (only for new sections)
-      const questionsTotalMarks = (questions || []).reduce((sum, q) => sum + (parseFloat(q.marks) || 0), 0);
-      const roundedQuestionsTotalMarks = Math.round(questionsTotalMarks * 100) / 100;
+      const distinctCountSingle = new Set((questions || []).map(q => String(q.questionNo || '').trim().toUpperCase()).filter(Boolean)).size;
+      const maxAttSingle = parseInt(sectionForm.maxQuestionsToAttempt, 10) || 0;
+      if (distinctCountSingle > 0 && maxAttSingle > distinctCountSingle) {
+        message.error(`Max Attempt (${maxAttSingle}) cannot exceed total questions (${distinctCountSingle}) in this section.`);
+        return;
+      }
+
+      // Validate that effective question marks (counting optional groups once) equal section total marks
+      const effectiveMarksSingle = getSectionQuestionsMarksSum({ ...sectionForm, questions });
       const roundedExpectedMarks = Math.round(expectedTotalMarks * 100) / 100;
-      
-      if (Math.abs(roundedQuestionsTotalMarks - roundedExpectedMarks) > 0.01) {
-        message.error(`Section total marks mismatch! Section is set to ${expectedTotalMarks} marks, but questions total to ${questionsTotalMarks.toFixed(2)} marks. They must be equal.`);
+      if (Math.abs(effectiveMarksSingle - roundedExpectedMarks) > 0.01) {
+        message.error(`Section total marks mismatch! Section is set to ${expectedTotalMarks} marks, but effective question marks total ${effectiveMarksSingle.toFixed(2)} marks. Both must be equal.`);
         return;
       }
     }
@@ -1084,13 +1128,9 @@ export default function SectionConfig() {
           return false;
         }
 
-        const cleanGroup = (g, secName) => {
-          const str = (g || '').trim().toLowerCase();
-          if (!str || str === `${(secName || '').toLowerCase()}-optional`) return '';
-          return str;
-        };
+        const cleanGroup = (g) => (g || '').trim().toLowerCase();
 
-        if (cleanGroup(cq.optionalGroupCode, cSec.name) !== cleanGroup(eq.optionalGroupCode, eSec.name)) {
+        if (cleanGroup(cq.optionalGroupCode) !== cleanGroup(eq.optionalGroupCode)) {
           return false;
         }
       }
@@ -1761,12 +1801,27 @@ export default function SectionConfig() {
         }
       }
 
+      const distinctQSec = new Set((sec.questions || []).map(q => String(q.questionNo || '').trim().toUpperCase()).filter(Boolean)).size;
+      const maxAttSec = parseInt(sec.maxQuestionsToAttempt, 10) || 0;
+      if (maxAttSec <= 0) {
+        setActiveSectionIdx(idx);
+        message.error(`Max Attempt in '${secName}' must be at least 1.`);
+        return;
+      }
+      if (distinctQSec > 0 && maxAttSec > distinctQSec) {
+        setActiveSectionIdx(idx);
+        message.error(`Max Attempt (${maxAttSec}) in '${secName}' cannot exceed total questions (${distinctQSec}).`);
+        return;
+      }
+
       const secTotalMarks = parseFloat(sec.totalMarks) || 0;
       const secQuestionsMarksSum = getSectionQuestionsMarksSum(sec);
-      if (secQuestionsMarksSum > secTotalMarks + 0.01) {
+      if (Math.abs(secQuestionsMarksSum - secTotalMarks) > 0.01) {
         setActiveSectionIdx(idx);
         message.error(
-          `In '${secName}', effective question marks (${secQuestionsMarksSum}) exceed section Total Marks (${secTotalMarks}). Adjust question marks or optional groups.`
+          secQuestionsMarksSum > secTotalMarks + 0.01
+            ? `In '${secName}', effective question marks (${secQuestionsMarksSum}) exceed section Total Marks (${secTotalMarks}). Both must be equal.`
+            : `In '${secName}', effective question marks (${secQuestionsMarksSum}) are less than section Total Marks (${secTotalMarks}). Both must be equal.`
         );
         return;
       }
@@ -2657,18 +2712,44 @@ export default function SectionConfig() {
                 const targetQ = parseInt(selectedPaper?.totalQuestions, 10) || 0;
                 const maxM = parseFloat(selectedPaper?.maxMarks) || 0;
                 const hasMismatch = (targetQ > 0 && totalQ !== targetQ) || (maxM > 0 && Math.abs(totalM - maxM) > 0.01);
-                const overflowSecIdx = newBatchSections.findIndex(sec => getSectionQuestionsMarksSum(sec) > (parseFloat(sec.totalMarks) || 0) + 0.01);
-                const overflowSec = overflowSecIdx >= 0 ? newBatchSections[overflowSecIdx] : null;
-
-                if (overflowSec) {
-                  const qSum = getSectionQuestionsMarksSum(overflowSec);
-                  const secMax = parseFloat(overflowSec.totalMarks) || 0;
+                const groupMismatchIdx = newBatchSections.findIndex(sec => Boolean(getSectionGroupMismatch(sec)));
+                if (groupMismatchIdx !== -1) {
+                  const gmSec = newBatchSections[groupMismatchIdx];
+                  const gm = getSectionGroupMismatch(gmSec);
                   return (
                     <div className="px-6 py-2 bg-rose-50 border-b border-rose-200 flex items-center justify-between gap-3 text-xs font-semibold text-rose-800 shrink-0">
                       <div className="flex items-center gap-2">
                         <AlertTriangle size={15} className="text-rose-500 shrink-0" />
                         <span>
-                          In <strong>{overflowSec.name || `Section ${overflowSecIdx + 1}`}</strong>, sum of question marks (<strong>{qSum}</strong>) exceeds section Total Marks (<strong>{secMax}</strong>). Adjust question marks to continue.
+                          In <strong>{gmSec.name || `Section ${groupMismatchIdx + 1}`}</strong>, Group <strong>{gm.code}</strong> requires identical marks ({gm.q1Label} is {gm.firstTotal}m, but {gm.q2Label} is {gm.secondTotal}m).
+                        </span>
+                      </div>
+                      {activeSectionIdx !== groupMismatchIdx && (
+                        <button
+                          type="button"
+                          onClick={() => setActiveSectionIdx(groupMismatchIdx)}
+                          className="px-2.5 py-1 bg-white hover:bg-rose-100 text-rose-700 border border-rose-300 rounded-lg text-[11px] font-bold transition-all cursor-pointer shrink-0"
+                        >
+                          View Section
+                        </button>
+                      )}
+                    </div>
+                  );
+                }
+
+                const overflowSecIdx = newBatchSections.findIndex(sec => (sec.questions?.length || 0) > 0 && Math.abs(getSectionQuestionsMarksSum(sec) - (parseFloat(sec.totalMarks) || 0)) > 0.01);
+                const overflowSec = overflowSecIdx >= 0 ? newBatchSections[overflowSecIdx] : null;
+
+                if (overflowSec) {
+                  const qSum = getSectionQuestionsMarksSum(overflowSec);
+                  const secMax = parseFloat(overflowSec.totalMarks) || 0;
+                  const isOver = qSum > secMax + 0.01;
+                  return (
+                    <div className="px-6 py-2 bg-rose-50 border-b border-rose-200 flex items-center justify-between gap-3 text-xs font-semibold text-rose-800 shrink-0">
+                      <div className="flex items-center gap-2">
+                        <AlertTriangle size={15} className="text-rose-500 shrink-0" />
+                        <span>
+                          In <strong>{overflowSec.name || `Section ${overflowSecIdx + 1}`}</strong>, effective question marks (<strong>{qSum}m</strong>) {isOver ? 'exceed' : 'are less than'} section Total Marks (<strong>{secMax}m</strong>). Both must be equal.
                         </span>
                       </div>
                       {activeSectionIdx !== overflowSecIdx && (
@@ -2736,7 +2817,7 @@ export default function SectionConfig() {
                     const countLabel = partsCount > distinctQCount ? `${distinctQCount} questions (${partsCount} parts)` : `${distinctQCount} questions`;
                     const qMarksSum = getSectionQuestionsMarksSum(sec);
                     const secMaxMarks = parseFloat(sec.totalMarks) || 0;
-                    const isSecOverflow = qMarksSum > secMaxMarks + 0.01;
+                    const isSecMismatch = ((sec.questions?.length || 0) > 0 && Math.abs(qMarksSum - secMaxMarks) > 0.01) || Boolean(getSectionGroupMismatch(sec));
                     
                     return (
                       <button
@@ -2744,7 +2825,7 @@ export default function SectionConfig() {
                         type="button"
                         onClick={() => setActiveSectionIdx(idx)}
                         className={`w-full text-left px-3 py-2.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
-                          isSecOverflow
+                          isSecMismatch
                             ? 'bg-rose-50 text-rose-800 border border-rose-300 shadow-xs'
                             : activeSectionIdx === idx
                               ? 'bg-teal-100 text-teal-800 shadow-xs border border-teal-200'
@@ -2754,10 +2835,10 @@ export default function SectionConfig() {
                         <span className="block truncate">
                           {sec.name || `Section ${idx + 1}`}
                         </span>
-                        <span className={`text-[10px] font-semibold block mt-0.5 ${isSecOverflow ? 'text-rose-600' : 'text-gray-400'}`}>
+                        <span className={`text-[10px] font-semibold block mt-0.5 ${isSecMismatch ? 'text-rose-600' : 'text-gray-400'}`}>
                           {sec.questions?.length > 0
-                            ? isSecOverflow
-                              ? `${countLabel} • Sum ${qMarksSum}m > ${secMaxMarks}m`
+                            ? isSecMismatch
+                              ? `${countLabel} • Eff ${qMarksSum}m / ${secMaxMarks}m`
                               : `${countLabel} • ${sec.totalMarks}m`
                             : 'No questions'}
                         </span>
@@ -2896,14 +2977,14 @@ export default function SectionConfig() {
                               const activeSec = newBatchSections[activeSectionIdx];
                               const qSum = getSectionQuestionsMarksSum(activeSec);
                               const secMax = parseFloat(activeSec?.totalMarks) || 0;
-                              const isOverflow = qSum > secMax + 0.01;
                               const isExact = Math.abs(qSum - secMax) <= 0.01;
-                              const hasGroupedOrOpt = (activeSec?.questions || []).some(q => Boolean(q.isOptional || (q.optionalGroupCode && q.optionalGroupCode.trim())));
+                              const isMismatch = (activeSec?.questions?.length || 0) > 0 && !isExact;
+                              const hasGroupedOrOpt = (activeSec?.questions || []).some(q => Boolean(q.isOptional || (q.optionalGroupCode && q.optionalGroupCode.trim()))) || ((parseInt(activeSec?.maxQuestionsToAttempt, 10) || 0) > 0 && (parseInt(activeSec?.maxQuestionsToAttempt, 10) || 0) < (activeSec?.questions?.length || 0));
                               return (
                                 <span
-                                  title={hasGroupedOrOpt ? 'Optional groups are counted once per group; standalone optional questions count up to Max Attempt' : 'Sum of all question marks in this section'}
+                                  title={hasGroupedOrOpt ? 'Optional groups count once per group; attempt-limited sections count Max Attempt slots' : 'Sum of all question marks in this section'}
                                   className={`px-2 py-0.5 rounded-md text-[11px] font-bold border ${
-                                    isOverflow
+                                    isMismatch
                                       ? 'bg-rose-50 text-rose-700 border-rose-300'
                                       : isExact
                                         ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
@@ -3224,20 +3305,23 @@ export default function SectionConfig() {
                     const targetQ = parseInt(selectedPaper?.totalQuestions, 10) || 0;
                     const maxM = parseFloat(selectedPaper?.maxMarks) || 0;
                     const hasTargetMismatch = (targetQ > 0 && totalQ !== targetQ) || (maxM > 0 && Math.abs(totalM - maxM) > 0.01);
-                    const overflowSec = newBatchSections.find(sec => getSectionQuestionsMarksSum(sec) > (parseFloat(sec.totalMarks) || 0) + 0.01);
-                    const hasSectionMarksOverflow = Boolean(overflowSec);
+                    const groupMismatchSec = newBatchSections.find(sec => Boolean(getSectionGroupMismatch(sec)));
+                    const marksMismatchSec = newBatchSections.find(sec => (sec.questions?.length || 0) > 0 && Math.abs(getSectionQuestionsMarksSum(sec) - (parseFloat(sec.totalMarks) || 0)) > 0.01);
+                    const hasSectionError = Boolean(groupMismatchSec || marksMismatchSec);
 
                     return (
                       <button
                         type="button"
                         onClick={handleSaveBatchForPaper}
-                        disabled={newBatchSaving || newBatchSections.length === 0 || hasTargetMismatch || hasSectionMarksOverflow}
+                        disabled={newBatchSaving || newBatchSections.length === 0 || hasTargetMismatch || hasSectionError}
                         title={
-                          hasSectionMarksOverflow
-                            ? `In '${overflowSec.name || 'section'}', question marks sum (${getSectionQuestionsMarksSum(overflowSec)}) exceeds section Total Marks (${overflowSec.totalMarks})`
-                            : hasTargetMismatch
-                              ? `Batch totals (${totalQ} Q / ${totalM} Marks) must equal paper targets (${targetQ} Q / ${maxM} Marks)`
-                              : ''
+                          groupMismatchSec
+                            ? `Questions in Optional Group '${getSectionGroupMismatch(groupMismatchSec).code}' in '${groupMismatchSec.name || 'section'}' must have identical marks`
+                            : marksMismatchSec
+                              ? `In '${marksMismatchSec.name || 'section'}', effective question marks (${getSectionQuestionsMarksSum(marksMismatchSec)}) must equal section Total Marks (${marksMismatchSec.totalMarks})`
+                              : hasTargetMismatch
+                                ? `Batch totals (${totalQ} Q / ${totalM} Marks) must equal paper targets (${targetQ} Q / ${maxM} Marks)`
+                                : ''
                         }
                         className="flex items-center gap-2 px-5 py-2 bg-teal-700 text-white rounded-lg text-sm font-bold hover:bg-teal-800 disabled:opacity-50 disabled:cursor-not-allowed transition-all cursor-pointer shadow-xs"
                       >
