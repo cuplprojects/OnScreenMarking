@@ -294,6 +294,7 @@ const PDFAnnotator = forwardRef(({ onAnnotationsChange, currentQuestion, current
       }
     },
     openMarkModalForQuestion: (target) => {
+      if (readOnly) return;
       const qObj = resolveQuestion(target);
       const qMasterId = qObj ? qObj.questionId : null;
       const qNo = qObj ? qObj.questionNo : target;
@@ -507,7 +508,7 @@ const PDFAnnotator = forwardRef(({ onAnnotationsChange, currentQuestion, current
     const handleKeyDown = (e) => {
       if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
 
-      if ((e.key === 'Delete' || e.key === 'Backspace') && selectedAnno) {
+      if (!readOnly && (e.key === 'Delete' || e.key === 'Backspace') && selectedAnno) {
         const updated = annotations.filter(anno => anno.id !== selectedAnno.id);
         setAnnotations(updated);
         saveAnnotationsToStorage(updated);
@@ -523,7 +524,7 @@ const PDFAnnotator = forwardRef(({ onAnnotationsChange, currentQuestion, current
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [selectedAnno, annotations, pdfPages.length]);
+  }, [readOnly, selectedAnno, annotations, pdfPages.length]);
 
   // Mouse Wheel Zooming
   useEffect(() => {
@@ -1562,7 +1563,7 @@ const PDFAnnotator = forwardRef(({ onAnnotationsChange, currentQuestion, current
   };
 
   const handleConfirmSkip = () => {
-    if (!pendingAnno) return;
+    if (readOnly || !pendingAnno) return;
     const target = pendingAnno.questionMasterId || pendingAnno.questionId;
     const qObj = resolveQuestion(target);
     const updated = removeQuestionMarkAnnotations(annotations, pendingAnno.questionMasterId, pendingAnno.questionId);
@@ -1580,6 +1581,7 @@ const PDFAnnotator = forwardRef(({ onAnnotationsChange, currentQuestion, current
   };
 
   const submitMark = () => {
+    if (readOnly) return;
     if (pendingAnno) {
       if (isSkipped) {
         handleConfirmSkip();

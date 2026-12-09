@@ -824,6 +824,9 @@ const ExaminerMarking = () => {
       if (scriptId) {
         try {
           const existingMarking = await markingService.getMarkingByScript(scriptId);
+          if (existingMarking?.remarks) {
+            setRemarks(existingMarking.remarks);
+          }
           if (existingMarking?.status) {
             const mStatus = existingMarking.status?.toLowerCase();
             setMarkingStatus(mStatus);
@@ -836,6 +839,10 @@ const ExaminerMarking = () => {
           }
           if (existingMarking?.startedAt) {
             setMarkingStartedAt(existingMarking.startedAt);
+          }
+          if (existingMarking?.status?.toLowerCase() === MarkingStatus.SUBMITTED && existingMarking?.id) {
+            setMarkingId(existingMarking.id);
+            return existingMarking.id;
           }
         } catch (err) {
           // No prior marking
@@ -2000,7 +2007,7 @@ const ExaminerMarking = () => {
         <div className="bg-emerald-50 border-b border-emerald-200 px-4 py-2 flex items-center justify-between text-emerald-900 text-xs font-semibold z-10 shadow-sm">
           <div className="flex items-center gap-2">
             <Lock size={15} className="text-emerald-700 shrink-0" />
-            <span><strong>Submitted Evaluation:</strong> This script marking has been submitted and locked. Marks are displayed in read-only mode.</span>
+            <span><strong>Submitted Evaluation:</strong> This script marking has been submitted and locked.</span>
           </div>
           <span className="text-[10px] uppercase font-bold tracking-wider px-2 py-0.5 rounded bg-emerald-200 text-emerald-900 border border-emerald-300">Submitted</span>
         </div>
@@ -2113,8 +2120,10 @@ const ExaminerMarking = () => {
 
           <RemarksSection
             remarks={remarks}
+            isReadOnly={isEffectiveReadOnly || isFaceDetectionBlocked}
             onOpenRemarksModal={() => {
               if (isFaceDetectionBlocked) return;
+              if (isEffectiveReadOnly && !remarks?.trim()) return;
               setShowRemarksModal(true);
             }}
           />
@@ -2124,8 +2133,12 @@ const ExaminerMarking = () => {
       <RemarksModal
         isOpen={showRemarksModal}
         remarks={remarks}
+        readOnly={isEffectiveReadOnly || isFaceDetectionBlocked}
         onClose={() => setShowRemarksModal(false)}
-        onSave={(newRemarks) => setRemarks(newRemarks)}
+        onSave={(newRemarks) => {
+          if (isEffectiveReadOnly || isFaceDetectionBlocked) return;
+          setRemarks(newRemarks);
+        }}
       />
 
       {saveStatus && (

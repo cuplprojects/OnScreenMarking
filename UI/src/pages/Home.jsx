@@ -31,6 +31,68 @@ import ColumnFilter from '../components/ColumnFilter';
 import { encryptId } from '../utils/encryption';
 import { ScriptStatus } from '../constants/enums';
 
+const LiveClockWidget = () => {
+  const [currentTime, setCurrentTime] = useState(() => new Date());
+
+  useEffect(() => {
+    const timer = setInterval(() => setCurrentTime(new Date()), 1000);
+    return () => clearInterval(timer);
+  }, []);
+
+  const formattedDate = currentTime.toLocaleDateString('en-US', {
+    weekday: 'long',
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric'
+  });
+
+  const formattedTime = currentTime.toLocaleTimeString('en-US', {
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit'
+  });
+
+  return (
+    <div className="flex flex-row items-center gap-3 bg-gray-50 border border-gray-100 px-4 py-2 rounded-xl self-start md:self-center">
+      <div className="p-1.5 bg-white rounded-lg text-center shadow-sm">
+        <Calendar size={16} className="mx-auto text-teal-600 mb-0.5" />
+      </div>
+      <div className="text-left">
+        <p className="text-[10px] font-bold tracking-wide text-gray-400 uppercase leading-none mb-1">{formattedDate}</p>
+        <p className="text-sm font-black tracking-tight text-gray-800 font-mono leading-none">{formattedTime}</p>
+      </div>
+    </div>
+  );
+};
+
+const HomeSortHeader = ({ label, field, sortField, sortOrder, handleSort, filters, setFilter, isCenter = false, hasFilter = false, filterElement = null }) => {
+  const isSorted = sortField === field;
+  return (
+    <th
+      onClick={() => handleSort(field)}
+      className={`px-5 py-3 cursor-pointer hover:bg-gray-100/80 transition-colors select-none group/header ${isCenter ? 'text-center' : ''}`}
+    >
+      <div className={`flex items-center gap-1.5 ${isCenter ? 'justify-center' : ''}`}>
+        <span className="text-[9px] font-black text-gray-400 uppercase tracking-widest">{label}</span>
+        <span className="text-gray-400 group-hover/header:text-gray-655 transition-colors flex items-center">
+          {isSorted ? (
+            sortOrder === 'asc' ? <ArrowUp size={12} /> : <ArrowDown size={12} />
+          ) : (
+            <ArrowUpDown size={12} className="opacity-40 group-hover/header:opacity-100" />
+          )}
+        </span>
+        {filterElement ? (
+          <span onClick={(e) => e.stopPropagation()} className="inline-flex items-center">
+            {filterElement}
+          </span>
+        ) : hasFilter && (
+          <ColumnFilter columnKey={field} currentFilter={filters[field]} setFilter={setFilter} placeholder={`Filter ${label.toLowerCase()}...`} />
+        )}
+      </div>
+    </th>
+  );
+};
+
 const Home = () => {
   const { user } = useAuth();
   const [stats, setStats] = useState({
@@ -44,22 +106,9 @@ const Home = () => {
   const [assignedPapers, setAssignedPapers] = useState([]);
   const [unsubmittedPaperIds, setUnsubmittedPaperIds] = useState(new Set());
   const [requestingPaperId, setRequestingPaperId] = useState(null);
-  const [currentTime, setCurrentTime] = useState(new Date());
   
   const tableRef = useRef(null);
   const navigate = useNavigate();
-
-  useEffect(() => {
-    const timer = setInterval(() => setCurrentTime(new Date()), 1000);
-    return () => clearInterval(timer);
-  }, []);
-
-  const getGreeting = () => {
-    const hour = currentTime.getHours();
-    if (hour < 12) return { text: "Good Morning", icon: "??" };
-    if (hour < 17) return { text: "Good Afternoon", icon: "??" };
-    return { text: "Good Evening", icon: "??" };
-  };
 
   const handleStartMarking = (script) => {
     navigate(`/marking/${encryptId(script.id)}`, {
@@ -267,45 +316,6 @@ const Home = () => {
     tableRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
 
-  const SortHeader = ({ label, field, isCenter = false, hasFilter = false }) => {
-    const isSorted = sortField === field;
-    return (
-      <th 
-        onClick={() => handleSort(field)}
-        className={`px-5 py-3 cursor-pointer hover:bg-gray-100/80 transition-colors select-none group/header ${isCenter ? 'text-center' : ''}`}
-      >
-        <div className={`flex items-center gap-1.5 ${isCenter ? 'justify-center' : ''}`}>
-          <span className="text-[9px] font-black text-gray-400 uppercase tracking-widest">{label}</span>
-          <span className="text-gray-400 group-hover/header:text-gray-655 transition-colors flex items-center">
-            {isSorted ? (
-              sortOrder === 'asc' ? <ArrowUp size={12} /> : <ArrowDown size={12} />
-            ) : (
-              <ArrowUpDown size={12} className="opacity-40 group-hover/header:opacity-100" />
-            )}
-          </span>
-          {hasFilter && (
-            <ColumnFilter columnKey={field} currentFilter={filters[field]} setFilter={setFilter} placeholder={`Filter ${label.toLowerCase()}...`} />
-          )}
-        </div>
-      </th>
-    );
-  };
-
-  const greeting = getGreeting();
-
-  const formattedDate = currentTime.toLocaleDateString('en-US', {
-    weekday: 'long',
-    month: 'short',
-    day: 'numeric',
-    year: 'numeric'
-  });
-
-  const formattedTime = currentTime.toLocaleTimeString('en-US', {
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit'
-  });
-
   return (
     <div className="min-h-[calc(100vh-64px)] bg-gray-50/50 pb-10 w-full flex flex-col lg:px-10 pt-6 space-y-6 md:px-6 px-4">
       
@@ -322,15 +332,7 @@ const Home = () => {
           </p>
         </div>
 
-        <div className="flex flex-row items-center gap-3 bg-gray-50 border border-gray-100 px-4 py-2 rounded-xl self-start md:self-center">
-          <div className="p-1.5 bg-white rounded-lg text-center shadow-sm">
-            <Calendar size={16} className="mx-auto text-teal-600 mb-0.5" />
-          </div>
-          <div className="text-left">
-            <p className="text-[10px] font-bold tracking-wide text-gray-400 uppercase leading-none mb-1">{formattedDate}</p>
-            <p className="text-sm font-black tracking-tight text-gray-800 font-mono leading-none">{formattedTime}</p>
-          </div>
-        </div>
+        <LiveClockWidget />
       </div>
 
       <div className="grid grid-cols-12 gap-6 items-start w-full">
@@ -417,23 +419,6 @@ const Home = () => {
                   </button>
                 )}
               </div>
-              
-              {/* Status Dropdown */}
-              <div className="relative">
-                <select
-                  value={filters.statusFilter || 'all'}
-                  onChange={(e) => setFilter('statusFilter', e.target.value)}
-                  className="appearance-none flex items-center justify-center gap-1.5 px-4 py-2 pr-8 rounded-xl font-bold text-[10px] uppercase tracking-wider transition-all duration-200 cursor-pointer shadow-sm border border-gray-200 bg-white text-gray-700 hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-teal-500/20 focus:border-teal-500"
-                >
-                  <option value="all">All Statuses</option>
-                  <option value="pending">Pending</option>
-                  <option value="marking">In Progress</option>
-                  <option value="completed">Completed</option>
-                </select>
-                <div className="absolute inset-y-0 right-3 flex items-center pointer-events-none text-gray-500">
-                  <ChevronDown size={14} />
-                </div>
-              </div>
             </div>
           </div>
 
@@ -458,40 +443,66 @@ const Home = () => {
         
         {tableLoading && scripts.length === 0 ? (
           <div className="p-12 text-center text-gray-400 font-bold text-xs flex flex-col items-center gap-3">
-            <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-teal-600 animate-pulse"></div>
+            <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-teal-600"></div>
             <span>Fetching allocated scripts...</span>
-          </div>
-        ) : scripts.length === 0 ? (
-          <div className="py-12 text-center text-gray-450 space-y-2">
-            <FileText size={38} className="mx-auto text-gray-305 opacity-80" />
-            <p className="text-xs font-bold uppercase tracking-wider">No matching scripts found</p>
-            <p className="text-[10px] text-gray-400">Try adjusting your search query or status filter above</p>
           </div>
         ) : (
           <>
-            <TablePagination
-              page={page}
-              totalPages={totalPages}
-              totalCount={totalCount}
-              pageSize={pageSize}
-              setPage={setPage}
-              setPageSize={setPageSize}
-              position="top"
-            />
+            {scripts.length > 0 && (
+              <TablePagination
+                page={page}
+                totalPages={totalPages}
+                totalCount={totalCount}
+                pageSize={pageSize}
+                setPage={setPage}
+                setPageSize={setPageSize}
+                position="top"
+              />
+            )}
             <div className="overflow-x-auto">
               <table className="w-full text-left min-w-[900px] relative">
                 <thead className="bg-gray-50 border-b border-gray-100 sticky top-0 z-10 shadow-sm">
                 <tr>
-                  <SortHeader label="Barcode / Script ID" field="barcode" hasFilter={true} />
-                  <SortHeader label="Subject" field="subjectName" hasFilter={true} />
-                  <SortHeader label="Paper Name" field="paperName" hasFilter={true} />
-                  <SortHeader label="Status" field="status" />
-                  <SortHeader label="Marks Obtained" field="totalMarks" />
+                  <HomeSortHeader label="Barcode / Script ID" field="barcode" sortField={sortField} sortOrder={sortOrder} handleSort={handleSort} filters={filters} setFilter={setFilter} hasFilter={true} />
+                  <HomeSortHeader label="Subject" field="subjectName" sortField={sortField} sortOrder={sortOrder} handleSort={handleSort} filters={filters} setFilter={setFilter} hasFilter={true} />
+                  <HomeSortHeader label="Paper Name" field="paperName" sortField={sortField} sortOrder={sortOrder} handleSort={handleSort} filters={filters} setFilter={setFilter} hasFilter={true} />
+                  <HomeSortHeader
+                    label="Status"
+                    field="status"
+                    sortField={sortField}
+                    sortOrder={sortOrder}
+                    handleSort={handleSort}
+                    filters={filters}
+                    setFilter={setFilter}
+                    filterElement={
+                      <ColumnFilter
+                        columnKey="statusFilter"
+                        currentFilter={filters.statusFilter && filters.statusFilter !== 'all' ? filters.statusFilter : ''}
+                        setFilter={(_, val) => setFilter('statusFilter', val || 'all')}
+                        title="Filter by Status"
+                        options={[
+                          { label: 'Pending', value: 'pending' },
+                          { label: 'In Progress', value: 'marking' },
+                          { label: 'Completed', value: 'completed' }
+                        ]}
+                      />
+                    }
+                  />
+                  <HomeSortHeader label="Marks Obtained" field="totalMarks" sortField={sortField} sortOrder={sortOrder} handleSort={handleSort} filters={filters} setFilter={setFilter} />
                   <th className="px-5 py-3 text-[9px] font-black text-gray-400 uppercase tracking-widest text-right">Interactive Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-100/70">
-                {scripts.map((script) => (
+                {scripts.length === 0 ? (
+                  <tr>
+                    <td colSpan={6} className="py-12 text-center text-gray-450 space-y-2">
+                      <FileText size={38} className="mx-auto text-gray-300 opacity-80" />
+                      <p className="text-xs font-bold uppercase tracking-wider">No matching scripts found</p>
+                      <p className="text-[10px] text-gray-400">Try adjusting your search query or status filter</p>
+                    </td>
+                  </tr>
+                ) : (
+                scripts.map((script) => (
                   <tr key={script.id} className="hover:bg-gray-50/60 transition-colors group">
                     <td className="px-5 py-2.5 font-bold text-xs text-gray-950">
                       {script.generatedBarcode}
@@ -507,15 +518,15 @@ const Home = () => {
                         className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider border ${
                           script.status === ScriptStatus.COMPLETED
                             ? 'bg-emerald-50 text-emerald-700 border-emerald-100'
-                            : (script.status === ScriptStatus.MARKING || script.status === ScriptStatus.IN_PROGRESS)
-                            ? 'bg-amber-50 text-amber-705 border-amber-100 animate-pulse'
+                            : (script.status === ScriptStatus.MARKING || script.status === ScriptStatus.IN_PROGRESS || script.status === 'draft')
+                            ? 'bg-amber-50 text-amber-700 border-amber-100'
                             : 'bg-rose-50 text-rose-700 border-rose-100'
                         }`}
                       >
                         <span className={`w-1 h-1 rounded-full ${
-                          script.status === ScriptStatus.COMPLETED ? 'bg-emerald-500' : (script.status === ScriptStatus.MARKING || script.status === ScriptStatus.IN_PROGRESS) ? 'bg-amber-500' : 'bg-rose-500'
+                          script.status === ScriptStatus.COMPLETED ? 'bg-emerald-500' : (script.status === ScriptStatus.MARKING || script.status === ScriptStatus.IN_PROGRESS || script.status === 'draft') ? 'bg-amber-500' : 'bg-rose-500'
                         }`}></span>
-                        {script.status === ScriptStatus.COMPLETED ? 'Completed' : (script.status === ScriptStatus.MARKING || script.status === ScriptStatus.IN_PROGRESS) ? 'In Progress' : 'Pending'}
+                        {script.status === ScriptStatus.COMPLETED ? 'Completed' : (script.status === ScriptStatus.MARKING || script.status === ScriptStatus.IN_PROGRESS || script.status === 'draft') ? 'In Progress' : 'Pending'}
                       </span>
                     </td>
                     <td className="px-5 py-2.5 font-black text-xs text-gray-900">
@@ -555,22 +566,25 @@ const Home = () => {
                       </div>
                     </td>
                   </tr>
-                ))}
+                ))
+                )}
               </tbody>
             </table>
           </div>
 
           {/* Standard centralized pagination service */}
-          <div className="border-t border-gray-100 bg-white rounded-b-xl z-10 relative">
-            <TablePagination
-              page={page}
-              totalPages={totalPages}
-              totalCount={totalCount}
-              pageSize={pageSize}
-              setPage={setPage}
-              setPageSize={setPageSize}
-            />
-          </div>
+          {scripts.length > 0 && (
+            <div className="border-t border-gray-100 bg-white rounded-b-xl z-10 relative">
+              <TablePagination
+                page={page}
+                totalPages={totalPages}
+                totalCount={totalCount}
+                pageSize={pageSize}
+                setPage={setPage}
+                setPageSize={setPageSize}
+              />
+            </div>
+          )}
         </>
         )}
       </div>

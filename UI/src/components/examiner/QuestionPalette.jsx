@@ -91,7 +91,7 @@ export const QuestionItem = ({
                 : isSectionMaxMet
                 ? `Optional (Section limit ${sec.maxQuestionsToAttempt} reached)`
                 : '0 marks'
-            } (Click to ${isCompleted ? 'edit/clear marks' : 'award marks'})`
+            } (${isEffectiveReadOnly ? 'Click to view page' : `Click to ${isCompleted ? 'edit/clear marks' : 'award marks'}`})`
       }
     >
       <span className="font-bold text-[11px] leading-tight">{displayQNo}</span>
@@ -237,8 +237,8 @@ export const QuestionPalette = ({
         <h3 className="font-semibold text-xs uppercase tracking-wide">Questions</h3>
       </div>
       <div className="flex items-center gap-1">
-        <div className="w-1.5 h-1.5 rounded-full bg-green-500 animate-pulse"></div>
-        <span className="text-[10px] font-medium uppercase text-gray-300">Active</span>
+        <div className={`w-1.5 h-1.5 rounded-full ${isEffectiveReadOnly ? 'bg-amber-400' : 'bg-green-500 animate-pulse'}`}></div>
+        <span className="text-[10px] font-medium uppercase text-gray-300">{isEffectiveReadOnly ? 'Locked' : 'Active'}</span>
       </div>
     </div>
 
