@@ -138,15 +138,16 @@ export default function AdminDashboard() {
       color: 'text-teal-700 bg-teal-50',
       permission: hasPermission('CREATE_UNIVERSITY') || hasPermission('UPDATE_UNIVERSITY') || hasPermission('MANAGE_SETTINGS')
     },
-    {
-      id: 'colleges',
-      title: 'Colleges',
-      description: 'Manage colleges',
-      icon: <Building2 size={16} />,
-      path: '/admin/colleges',
-      color: 'text-purple-600 bg-purple-50',
-      permission: hasPermission('READ_COLLEGE') || hasPermission('CREATE_COLLEGE')
-    },
+    // Colleges hidden for all roles
+    // {
+    //   id: 'colleges',
+    //   title: 'Colleges',
+    //   description: 'Manage colleges',
+    //   icon: <Building2 size={16} />,
+    //   path: '/admin/colleges',
+    //   color: 'text-purple-600 bg-purple-50',
+    //   permission: hasPermission('READ_COLLEGE') || hasPermission('CREATE_COLLEGE')
+    // },
     {
       id: 'question-types',
       title: 'Question Types',
@@ -156,15 +157,16 @@ export default function AdminDashboard() {
       color: 'text-amber-600 bg-amber-50',
       permission: hasPermission('MANAGE_QUESTIONS')
     },
-    {
-      id: 'attendance',
-      title: 'Attendance Audit',
-      description: 'Review logs',
-      icon: <Activity size={16} />,
-      path: '/admin/attendance',
-      color: 'text-emerald-600 bg-emerald-50',
-      permission: hasPermission('READ_ATTENDANCE') || hasPermission('CREATE_ATTENDANCE')
-    }
+    // Attendance hidden for all roles
+    // {
+    //   id: 'attendance',
+    //   title: 'Attendance Audit',
+    //   description: 'Review logs',
+    //   icon: <Activity size={16} />,
+    //   path: '/admin/attendance',
+    //   color: 'text-emerald-600 bg-emerald-50',
+    //   permission: hasPermission('READ_ATTENDANCE') || hasPermission('CREATE_ATTENDANCE')
+    // }
   ].filter(m => m.permission);
 
   const accessModules = [

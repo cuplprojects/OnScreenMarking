@@ -35,7 +35,7 @@ import CoordinatorDashboard from './pages/CoordinatorDashboard';
 import ProjectDashboard from './pages/ProjectDashboard';
 
 import UniversityManagement from './pages/UniversityManagement';
-import CollegeManagement from './pages/CollegeManagement';
+// import CollegeManagement from './pages/CollegeManagement';
 import DepartmentManagement from './pages/DepartmentManagement';
 import CourseManagement from './pages/CourseManagement';
 import SubjectManagement from './pages/SubjectManagement';
@@ -47,7 +47,7 @@ import ImportPapers from './pages/ImportPapers';
 import ImportQuestionPapers from './pages/ImportQuestionPapers';
 import UsersManagement from './pages/UsersManagement';
 import RoleManagement from './pages/RoleManagement';
-import Attendance from './pages/Attendance';
+// import Attendance from './pages/Attendance';
 import ScriptAllocation from './pages/ScriptAllocation';
 import ScriptDeallocation from './pages/ScriptDeallocation';
 import QuestionTypeMaster from './pages/QuestionTypeMaster';
@@ -117,10 +117,12 @@ function AppRoutes() {
             path="/admin/universities" 
             element={hasPermission("READ_UNIVERSITY") ? <UniversityManagement /> : isAuthenticated ? <Navigate to="/" replace /> : null} 
           />
+          {/* Colleges route hidden for all roles
           <Route 
             path="/admin/colleges" 
             element={hasPermission("READ_COLLEGE") ? <CollegeManagement /> : isAuthenticated ? <Navigate to="/" replace /> : null} 
           />
+          */}
 
           {/* Config Layout Wrapper */}
           <Route element={<ConfigLayout />}>
@@ -241,6 +243,7 @@ function AppRoutes() {
             path="/admin/role-management" 
             element={hasPermission("READ_ROLE") ? <RoleManagement /> : isAuthenticated ? <Navigate to="/" replace /> : null} 
           />
+          {/* Attendance routes hidden for all roles
           <Route 
             path="/admin/attendance" 
             element={userType === 'admin' || userType === 'coordinator' || hasPermission("READ_ATTENDANCE") || hasPermission("VIEW_LOGS") ? <Attendance /> : isAuthenticated ? <Navigate to="/" replace /> : null} 
@@ -249,6 +252,7 @@ function AppRoutes() {
             path="/attendance" 
             element={userType === 'admin' || userType === 'coordinator' || hasPermission("READ_ATTENDANCE") || hasPermission("VIEW_LOGS") ? <Attendance /> : isAuthenticated ? <Navigate to="/" replace /> : null} 
           />
+          */}
           <Route 
             path="/admin/allocate-scripts" 
             element={hasPermission("READ_ALLOCATION") ? <ScriptAllocation /> : isAuthenticated ? <Navigate to="/" replace /> : null} 
@@ -294,7 +298,7 @@ function AppRoutes() {
           {/* Examiner Routes */}
           <Route 
             path="/scripts" 
-            element={hasPermission("READ_SCRIPT") ? <Scripts /> : isAuthenticated ? <Navigate to="/" replace /> : null} 
+            element={userType === 'examiner' && hasPermission("READ_SCRIPT") ? <Scripts /> : isAuthenticated ? <Navigate to="/" replace /> : null} 
           />
           <Route 
             path="/marking/:scriptId" 

@@ -1,10 +1,12 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { Plus, Trash2, Layers, X, Download, Upload } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { questionTypeService } from '../services';
 import { useBreadcrumb } from '../context/BreadcrumbContext';
 import message from '../services/messageService';
 import MasterImportModal from '../components/MasterImportModal';
+import TablePagination from '../components/TablePagination';
+import { useTable } from '../services/tableService';
 import { MASTER_TEMPLATES } from '../constants/masterTemplates';
 import { downloadMasterExcelTemplate } from '../utils/masterExcel';
 
@@ -12,13 +14,40 @@ export default function QuestionTypeMaster() {
   const { userType, hasPermission } = useAuth();
   const { setBreadcrumb } = useBreadcrumb();
   
-  const [questionTypes, setQuestionTypes] = useState([]);
   const [showForm, setShowForm] = useState(false);
   const [showImportModal, setShowImportModal] = useState(false);
   const [formData, setFormData] = useState({
     questionTypeName: ''
   });
-  const [loading, setLoading] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+
+  const fetchFn = useCallback((params) => {
+    return questionTypeService.getAllQuestionTypes(params);
+  }, []);
+
+  const {
+    items: questionTypes,
+    totalCount,
+    totalPages,
+    page,
+    setPage,
+    pageSize,
+    setPageSize,
+    loading,
+    error,
+    setError,
+    refresh
+  } = useTable({
+    fetchFn,
+    initialParams: { pageSize: 10 }
+  });
+
+  useEffect(() => {
+    if (error) {
+      message.error(error);
+      setError('');
+    }
+  }, [error, setError]);
 
   useEffect(() => {
     const parentPath = userType === 'admin' ? '/admin/dashboard' : '/coordinator/dashboard';
@@ -26,21 +55,7 @@ export default function QuestionTypeMaster() {
       { label: 'Dashboard', path: parentPath, icon: 'Home' },
       { label: 'Question Types', path: '/admin/question-types', icon: 'Layers' }
     ]);
-    fetchQuestionTypes();
-  }, [userType]);
-
-  const fetchQuestionTypes = async () => {
-    try {
-      setLoading(true);
-      const data = await questionTypeService.getAllQuestionTypes();
-      setQuestionTypes(data || []);
-    } catch (err) {
-      message.error('Failed to fetch question types');
-      console.error(err);
-    } finally {
-      setLoading(false);
-    }
-  };
+  }, [userType, setBreadcrumb]);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -50,34 +65,34 @@ export default function QuestionTypeMaster() {
     }
     
     try {
-      setLoading(true);
+      setSubmitting(true);
       
       await questionTypeService.createQuestionType(formData);
       message.success('Question type created successfully');
       setFormData({ questionTypeName: '' });
       setShowForm(false);
-      fetchQuestionTypes();
+      refresh();
     } catch (err) {
       message.error(err.message || 'Error saving question type');
       console.error(err);
     } finally {
-      setLoading(false);
+      setSubmitting(false);
     }
   };
 
   const handleDelete = async (id, name) => {
     if (window.confirm(`Are you sure you want to delete the question type "${name}"?`)) {
       try {
-        setLoading(true);
+        setSubmitting(true);
         
         await questionTypeService.deleteQuestionType(id);
         message.success('Question type deleted successfully');
-        fetchQuestionTypes();
+        refresh();
       } catch (err) {
         message.error(err.message || 'Failed to delete question type');
         console.error(err);
       } finally {
-        setLoading(false);
+        setSubmitting(false);
       }
     }
   };
@@ -152,10 +167,19 @@ export default function QuestionTypeMaster() {
             </div>
           ) : (
             <div>
+              <TablePagination
+                page={page}
+                totalPages={totalPages}
+                totalCount={totalCount}
+                pageSize={pageSize}
+                setPage={setPage}
+                setPageSize={setPageSize}
+                position="top"
+              />
               <div className="py-2.5 bg-gray-50 border-b border-gray-100 flex items-center justify-between md:px-6 px-4">
                 <span className="text-[10px] font-black text-gray-450 uppercase tracking-widest">Active Question Types</span>
                 <span className="bg-teal-100 text-teal-700 text-[9px] font-black px-2.5 py-1 rounded-md uppercase tracking-wider border border-teal-200">
-                  {questionTypes.length} types
+                  {totalCount} types
                 </span>
               </div>
               <div className="divide-y divide-gray-100">
@@ -173,7 +197,8 @@ export default function QuestionTypeMaster() {
                     {hasPermission('MANAGE_QUESTIONS') && (
                       <button
                         onClick={() => handleDelete(qt.questionTypeId, qt.questionTypeName)}
-                        className="p-1.5 bg-rose-50 hover:bg-rose-100 text-rose-600 rounded-lg transition-colors cursor-pointer"
+                        disabled={submitting}
+                        className="p-1.5 bg-rose-50 hover:bg-rose-100 text-rose-600 rounded-lg transition-colors cursor-pointer disabled:opacity-50"
                         title="Delete"
                       >
                         <Trash2 size={16} />
@@ -182,6 +207,15 @@ export default function QuestionTypeMaster() {
                   </div>
                 ))}
               </div>
+              <TablePagination
+                page={page}
+                totalPages={totalPages}
+                totalCount={totalCount}
+                pageSize={pageSize}
+                setPage={setPage}
+                setPageSize={setPageSize}
+                position="bottom"
+              />
             </div>
           )}
         </div>
@@ -233,10 +267,10 @@ export default function QuestionTypeMaster() {
               <button
                 type="submit"
                 form="question-type-form"
-                disabled={loading}
+                disabled={submitting}
                 className="px-5 py-2 bg-teal-700 hover:bg-teal-800 text-white rounded-md font-bold text-xs cursor-pointer shadow transition disabled:opacity-50"
               >
-                {loading ? 'Saving...' : 'Create Question Type'}
+                {submitting ? 'Saving...' : 'Create Question Type'}
               </button>
             </div>
           </div>
@@ -249,7 +283,7 @@ export default function QuestionTypeMaster() {
         title="Import Question Types from Excel"
         templateConfig={MASTER_TEMPLATES.questionTypes}
         onImportRows={(rows) => questionTypeService.bulkImportQuestionTypes(rows)}
-        onSuccess={fetchQuestionTypes}
+        onSuccess={refresh}
       />
     </div>
   );

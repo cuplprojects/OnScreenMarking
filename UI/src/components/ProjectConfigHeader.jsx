@@ -156,7 +156,11 @@ export default function ProjectConfigHeader({ completePercentage = 0, title, tit
     // }
   ];
 
-  const currentTab = searchParams.get('tab') || 'project-dashboard';
+  const currentTab = searchParams.get('tab') || (
+    location.pathname.includes('/papers') ? 'papers' :
+    location.pathname.includes('/allocate-scripts') ? 'allocations' :
+    'project-dashboard'
+  );
   const isCurrentTab = (tabId) => currentTab === tabId;
 
   const handleProjectSelect = (p) => {

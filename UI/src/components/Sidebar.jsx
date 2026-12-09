@@ -32,9 +32,10 @@ const Sidebar = () => {
     if (hasPermission("READ_UNIVERSITY")) {
       items.push({ icon: <School size={20} />, label: 'Universities', path: '/admin/universities' });
     }
-    if (hasPermission("READ_COLLEGE")) {
-      items.push({ icon: <Building2 size={20} />, label: 'Colleges', path: '/admin/colleges' });
-    }
+    // Colleges hidden for all roles
+    // if (hasPermission("READ_COLLEGE")) {
+    //   items.push({ icon: <Building2 size={20} />, label: 'Colleges', path: '/admin/colleges' });
+    // }
     if (hasPermission("READ_DEPARTMENT")) {
       items.push({ icon: <Building2 size={20} />, label: 'Departments', path: isAdmin ? '/admin/departments' : '/departments' });
     }
@@ -64,7 +65,7 @@ const Sidebar = () => {
       }
       items.push({ icon: <FileCheck size={20} />, label: 'Paper Requests', path: isAdmin ? '/admin/paper-requests' : '/paper-requests' });
     }
-    if (hasPermission("READ_SCRIPT")) {
+    if (userType === 'examiner' && hasPermission("READ_SCRIPT")) {
       items.push({ icon: <FileText size={20} />, label: 'Scripts', path: '/scripts' });
     }
     if (hasPermission("VIEW_REPORTS") && canReadProjects) {
@@ -76,9 +77,10 @@ const Sidebar = () => {
     if (hasPermission("READ_ROLE")) {
       items.push({ icon: <Shield size={20} />, label: 'Roles & Permissions', path: '/admin/role-management' });
     }
-    if (hasPermission("VIEW_LOGS") || hasPermission("READ_ATTENDANCE")) {
-      items.push({ icon: <UserCheck size={20} />, label: 'Attendance Audit', path: '/admin/attendance' });
-    }
+    // Attendance hidden for all roles
+    // if (hasPermission("VIEW_LOGS") || hasPermission("READ_ATTENDANCE")) {
+    //   items.push({ icon: <UserCheck size={20} />, label: 'Attendance Audit', path: '/admin/attendance' });
+    // }
     if (hasPermission("MANAGE_SETTINGS")) {
       items.push({ icon: <Settings size={20} />, label: 'Settings', path: '/settings' });
     }

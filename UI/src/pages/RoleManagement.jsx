@@ -9,7 +9,9 @@ import { useAuth } from '../context/AuthContext';
 import message from '../services/messageService';
 
 export default function RoleManagement() {
-  const { hasPermission } = useAuth();
+  const { hasPermission, userType } = useAuth();
+  const isAdminUser = userType?.toLowerCase() === 'admin';
+  const isCoordinatorUser = userType?.toLowerCase() === 'coordinator';
   const fetchRolesFn = useCallback(async (params) => {
     return await roleService.getAllRoles(params);
   }, []);
@@ -29,7 +31,8 @@ export default function RoleManagement() {
     setFilter,
     sortField,
     sortOrder,
-    handleSort
+    handleSort,
+    refresh
   } = useTable({
     fetchFn: fetchRolesFn,
     initialParams: { pageSize: 10 }
@@ -64,7 +67,32 @@ export default function RoleManagement() {
         setSearch(localSearch);
       }
     }, 400); // 400ms UI debounce
-    return () => clearTimeout(handler);
+    const currentUserRole = tableRoles.find(
+    r => (r.roleName || '').trim().toLowerCase() === (userType || '').trim().toLowerCase()
+  );
+  const currentHierarchyLevel = currentUserRole?.hierarchyLevel ?? (isAdminUser ? 1 : isCoordinatorUser ? 2 : 99);
+
+  const canEditRole = (role) => {
+    const targetName = (role.roleName || '').trim().toLowerCase();
+    if (isAdminUser) {
+      return hasPermission('UPDATE_ROLE');
+    }
+    if (isCoordinatorUser && (hasPermission('UPDATE_ROLE') || hasPermission('READ_ROLE'))) {
+      if (targetName === 'admin' || targetName === 'coordinator') return false;
+      return (role.hierarchyLevel ?? 99) >= currentHierarchyLevel;
+    }
+    return false;
+  };
+
+  const canDeleteRole = (role) => {
+    if (!hasPermission('DELETE_ROLE')) return false;
+    const targetName = (role.roleName || '').trim().toLowerCase();
+    if (targetName === 'admin') return false;
+    if (isAdminUser) return true;
+    return targetName !== 'coordinator' && (role.hierarchyLevel ?? 99) > currentHierarchyLevel;
+  };
+
+  return () => clearTimeout(handler);
   }, [localSearch, setSearch, search]);
 
   // Fetch permissions separately
@@ -162,7 +190,7 @@ export default function RoleManagement() {
       }
 
       await fetchPermissions(); // Reload permissions to ensure they're up to date
-      setPage(1); // Refresh the table
+      refresh(); // Refresh the table
       handleCloseModal();
     } catch (err) {
       const errMsg = err.message || 'Failed to save role';
@@ -179,13 +207,38 @@ export default function RoleManagement() {
         setError(null);
         await roleService.deleteRole(roleId);
         message.success(`Role "${roleName}" deleted successfully`);
-        setPage(1); // Refresh via useTable
+        refresh(); // Refresh via useTable
       } catch (err) {
         const errMsg = err.message || 'Failed to delete role';
         setError(errMsg);
         message.error(errMsg);
       }
     }
+  };
+
+  const currentUserRole = tableRoles.find(
+    r => (r.roleName || '').trim().toLowerCase() === (userType || '').trim().toLowerCase()
+  );
+  const currentHierarchyLevel = currentUserRole?.hierarchyLevel ?? (isAdminUser ? 1 : isCoordinatorUser ? 2 : 99);
+
+  const canEditRole = (role) => {
+    const targetName = (role.roleName || '').trim().toLowerCase();
+    if (isAdminUser) {
+      return hasPermission('UPDATE_ROLE');
+    }
+    if (isCoordinatorUser && (hasPermission('UPDATE_ROLE') || hasPermission('READ_ROLE'))) {
+      if (targetName === 'admin' || targetName === 'coordinator') return false;
+      return (role.hierarchyLevel ?? 99) >= currentHierarchyLevel;
+    }
+    return false;
+  };
+
+  const canDeleteRole = (role) => {
+    if (!hasPermission('DELETE_ROLE')) return false;
+    const targetName = (role.roleName || '').trim().toLowerCase();
+    if (targetName === 'admin') return false;
+    if (isAdminUser) return true;
+    return targetName !== 'coordinator' && (role.hierarchyLevel ?? 99) > currentHierarchyLevel;
   };
 
   return (
@@ -253,11 +306,8 @@ export default function RoleManagement() {
             <table className=" block w-full overflow-x-auto whitespace-nowrap md:table md:whitespace-normal w-full text-left border-collapse">
               <thead>
                 <tr className="bg-gray-50 border-b border-gray-100 text-[10px] font-black text-gray-450 uppercase tracking-widest select-none">
-                  <th className="py-2.5 cursor-pointer hover:text-gray-700 md:px-6 px-4" onClick={() => handleSort('hierarchyLevel')}>
-                    <div className="flex items-center gap-1">
-                      ID
-                      {sortField === 'hierarchyLevel' ? (sortOrder === 'asc' ? <ArrowUp size={12}/> : <ArrowDown size={12}/>) : <ArrowUpDown size={12} className="text-gray-300"/>}
-                    </div>
+                  <th className="py-2.5 md:px-6 px-4 w-16">
+                    S.No
                   </th>
                   <th className="py-2.5 cursor-pointer hover:text-gray-700 md:px-6 px-4" onClick={() => handleSort('roleName')}>
                     <div className="flex items-center gap-1">
@@ -301,10 +351,10 @@ export default function RoleManagement() {
                     </td>
                   </tr>
                 ) : (
-                  tableRoles.map((role) => (
+                  tableRoles.map((role, index) => (
                     <tr key={role.roleId} className="hover:bg-gray-50/50 transition-colors">
                       <td className="py-2.5 text-gray-500 font-medium md:px-6 px-4">
-                        #{role.roleId}
+                        {(page - 1) * pageSize + index + 1}
                       </td>
                       <td className="py-2.5 font-extrabold text-gray-900 md:px-6 px-4">
                         {role.roleName}
@@ -321,17 +371,17 @@ export default function RoleManagement() {
                       </td>
                       <td className="py-2.5 text-right whitespace-nowrap md:px-6 px-4">
                         <div className="flex items-center justify-end gap-1.5">
-                          {hasPermission('UPDATE_ROLE') && (
+                          {canEditRole(role) && (
                             <button
                               type="button"
                               onClick={() => handleOpenEditModal(role)}
-                              title="Edit Role"
+                              title="Edit Role Permissions"
                               className="p-1.5 bg-teal-50 hover:bg-teal-100 text-teal-700 rounded-lg transition-colors cursor-pointer"
                             >
                               <Edit2 size={16} />
                             </button>
                           )}
-                          {hasPermission('DELETE_ROLE') && (
+                          {canDeleteRole(role) && (
                             <button
                               type="button"
                               onClick={() => handleDeleteRole(role.roleId, role.roleName)}
@@ -392,10 +442,11 @@ export default function RoleManagement() {
                 <input
                   type="text"
                   required
+                  disabled={isCoordinatorUser && !!editingRole}
                   value={formValues.roleName}
                   onChange={(e) => setFormValues({ ...formValues, roleName: e.target.value })}
                   placeholder="e.g. Administrator"
-                  className="w-full bg-gray-50/50 border border-gray-200 text-gray-900 px-4 py-2 rounded-xl text-xs focus:outline-none focus:border-teal-600 font-medium transition"
+                  className="w-full bg-gray-50/50 border border-gray-200 text-gray-900 px-4 py-2 rounded-xl text-xs focus:outline-none focus:border-teal-600 font-medium transition disabled:opacity-60 disabled:cursor-not-allowed"
                 />
               </div>
 

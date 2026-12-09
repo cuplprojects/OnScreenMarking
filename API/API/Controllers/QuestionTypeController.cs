@@ -7,6 +7,7 @@ using API.Models.DTOs;
 using API.Attributes;
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading.Tasks;
 
 namespace API.Controllers
@@ -24,13 +25,69 @@ namespace API.Controllers
         }
 
         [HttpGet]
-        public async Task<ActionResult<IEnumerable<QuestionType>>> GetQuestionTypes()
+        public async Task<IActionResult> GetQuestionTypes(
+            [FromQuery] int? page = null,
+            [FromQuery] int? pageSize = null,
+            [FromQuery] string? search = null,
+            [FromQuery] string? sortField = null,
+            [FromQuery] string? sortOrder = "asc")
         {
             try
             {
-                var types = await _context.QuestionTypes
+                var query = _context.QuestionTypes.AsQueryable();
+
+                if (!string.IsNullOrWhiteSpace(search))
+                {
+                    var searchLower = search.Trim().ToLower();
+                    query = query.Where(qt => qt.QuestionTypeName.ToLower().Contains(searchLower));
+                }
+
+                bool isDesc = string.Equals(sortOrder, "desc", StringComparison.OrdinalIgnoreCase);
+                query = isDesc
+                    ? query.OrderByDescending(qt => qt.QuestionTypeName)
+                    : query.OrderBy(qt => qt.QuestionTypeName);
+
+                // Preserve plain array response for unpaginated callers (e.g. SectionConfig dropdowns)
+                if (!page.HasValue && !pageSize.HasValue)
+                {
+                    var types = await query.ToListAsync();
+                    return Ok(types);
+                }
+
+                int currentPage = page.GetValueOrDefault(1);
+                if (currentPage < 1) currentPage = 1;
+
+                int currentPageSize = pageSize.GetValueOrDefault(10);
+                if (currentPageSize <= 0)
+                {
+                    var allTypes = await query.ToListAsync();
+                    return Ok(new
+                    {
+                        items = allTypes,
+                        totalCount = allTypes.Count,
+                        page = 1,
+                        pageSize = allTypes.Count > 0 ? allTypes.Count : 10,
+                        totalPages = 1
+                    });
+                }
+
+                var totalCount = await query.CountAsync();
+                var totalPages = Math.Max(1, (int)Math.Ceiling((double)totalCount / currentPageSize));
+                if (currentPage > totalPages) currentPage = totalPages;
+
+                var items = await query
+                    .Skip((currentPage - 1) * currentPageSize)
+                    .Take(currentPageSize)
                     .ToListAsync();
-                return Ok(types);
+
+                return Ok(new
+                {
+                    items,
+                    totalCount,
+                    page = currentPage,
+                    pageSize = currentPageSize,
+                    totalPages
+                });
             }
             catch (Exception ex)
             {
