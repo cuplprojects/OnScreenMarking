@@ -199,8 +199,17 @@ export default function SubjectPaperRequests() {
     return { total, pending, fulfilled, totalAvailableScripts };
   }, [requests]);
 
+  const isExaminer = userType === 'examiner';
+  const showActionsColumn = !isExaminer && (
+    hasPermission('CREATE_ALLOCATION') ||
+    hasPermission('DELETE_ALLOCATION') ||
+    hasPermission('UPDATE_ALLOCATION')
+  );
+  const canNavigateToAllocation = userType === 'admin' || (userType === 'coordinator' && hasPermission('READ_PROJECT'));
+
   return (
-    <div className="w-full space-y-4">
+    <div className="min-h-[calc(100vh-64px)] bg-transparent w-full max-w-none px-4 py-3 lg:px-8 lg:py-4 pb-10">
+      <div className="w-full space-y-4">
       {/* Page Header */}
       <div className="bg-white px-5 py-4 rounded-xl border border-gray-100 shadow-sm">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
@@ -212,11 +221,13 @@ export default function SubjectPaperRequests() {
               <h1 className="text-xl font-black text-gray-900 tracking-tight leading-none flex items-center gap-2">
                 Subject Paper Requests
                 <span className="text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full bg-teal-50 text-teal-700 border border-teal-200">
-                  {userType === 'coordinator' ? 'Coordinator View' : 'Admin View'}
+                  {userType === 'coordinator' ? 'Coordinator View' : isExaminer ? 'Examiner View' : 'Admin View'}
                 </span>
               </h1>
               <p className="text-xs text-gray-500 mt-1">
-                Examiner requests for copies and script allocation for papers under your university
+                {isExaminer
+                  ? 'Track your requested paper copies and script allocation status'
+                  : 'Examiner requests for copies and script allocation for papers under your university'}
               </p>
             </div>
           </div>
@@ -231,13 +242,15 @@ export default function SubjectPaperRequests() {
               <RefreshCw size={14} className={loading ? 'animate-spin' : ''} />
               <span>Refresh</span>
             </button>
-            <button
-              onClick={() => handleGoToAllocation()}
-              className="flex items-center gap-1.5 px-4 py-2 bg-teal-700 hover:bg-teal-800 text-white rounded-lg font-bold text-xs uppercase tracking-wider transition shadow-sm cursor-pointer"
-            >
-              <Zap size={14} />
-              <span>Script Allocation</span>
-            </button>
+            {canNavigateToAllocation && (
+              <button
+                onClick={() => handleGoToAllocation()}
+                className="flex items-center gap-1.5 px-4 py-2 bg-teal-700 hover:bg-teal-800 text-white rounded-lg font-bold text-xs uppercase tracking-wider transition shadow-sm cursor-pointer"
+              >
+                <Zap size={14} />
+                <span>Script Allocation</span>
+              </button>
+            )}
           </div>
         </div>
       </div>
@@ -381,7 +394,7 @@ export default function SubjectPaperRequests() {
                   <th className="py-3 px-4">Scripts & Marking</th>
                   <th className="py-3 px-4">Request Date</th>
                   <th className="py-3 px-4 text-center">Status</th>
-                  <th className="py-3 px-4 text-right">Actions</th>
+                  {showActionsColumn && <th className="py-3 px-4 text-right">Actions</th>}
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-100 text-xs">
@@ -502,50 +515,52 @@ export default function SubjectPaperRequests() {
                     </td>
 
                     {/* Action Buttons */}
-                    <td className="py-3 px-4 text-right whitespace-nowrap">
-                      <div className="flex items-center justify-end gap-2">
-                        {/* Allocate scripts icon button with tooltip */}
-                        {hasPermission('CREATE_ALLOCATION') && (
-                          <div className="relative group flex items-center justify-center">
-                            <button
-                              onClick={() => handleOpenAllocateModal(r)}
-                              className="p-1.5 bg-teal-50 hover:bg-teal-100 text-teal-700 border border-teal-200 rounded-lg transition-all shadow-2xs hover:shadow-xs cursor-pointer flex items-center justify-center"
-                              title="Allocate scripts & fulfill request"
-                            >
-                              <Zap size={15} />
-                            </button>
-                            {/* Hover Tooltip */}
-                            <div className="absolute bottom-full mb-1.5 hidden group-hover:flex flex-col items-center pointer-events-none z-30">
-                              <span className="whitespace-nowrap px-2 py-1 text-[10px] font-bold text-white bg-gray-900 rounded-md shadow-md">
-                                Allocate scripts & fulfill request
-                              </span>
-                              <div className="w-1.5 h-1.5 bg-gray-900 rotate-45 -mt-0.5"></div>
+                    {showActionsColumn && (
+                      <td className="py-3 px-4 text-right whitespace-nowrap">
+                        <div className="flex items-center justify-end gap-2">
+                          {/* Allocate scripts icon button with tooltip */}
+                          {hasPermission('CREATE_ALLOCATION') && (
+                            <div className="relative group flex items-center justify-center">
+                              <button
+                                onClick={() => handleOpenAllocateModal(r)}
+                                className="p-1.5 bg-teal-50 hover:bg-teal-100 text-teal-700 border border-teal-200 rounded-lg transition-all shadow-2xs hover:shadow-xs cursor-pointer flex items-center justify-center"
+                                title="Allocate scripts & fulfill request"
+                              >
+                                <Zap size={15} />
+                              </button>
+                              {/* Hover Tooltip */}
+                              <div className="absolute bottom-full mb-1.5 hidden group-hover:flex flex-col items-center pointer-events-none z-30">
+                                <span className="whitespace-nowrap px-2 py-1 text-[10px] font-bold text-white bg-gray-900 rounded-md shadow-md">
+                                  Allocate scripts & fulfill request
+                                </span>
+                                <div className="w-1.5 h-1.5 bg-gray-900 rotate-45 -mt-0.5"></div>
+                              </div>
                             </div>
-                          </div>
-                        )}
+                          )}
 
-                        {/* Delete Request icon button with tooltip */}
-                        {(hasPermission('DELETE_ALLOCATION') || hasPermission('UPDATE_ALLOCATION')) && (
-                          <div className="relative group flex items-center justify-center">
-                            <button
-                              onClick={() => handleDeleteRequest(r)}
-                              disabled={actionLoadingId === r.id}
-                              className="p-1.5 text-gray-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition cursor-pointer disabled:opacity-50 flex items-center justify-center"
-                              title="Delete request"
-                            >
-                              <Trash2 size={15} />
-                            </button>
-                            {/* Hover Tooltip */}
-                            <div className="absolute bottom-full mb-1.5 hidden group-hover:flex flex-col items-center pointer-events-none z-30">
-                              <span className="whitespace-nowrap px-2 py-1 text-[10px] font-bold text-white bg-gray-900 rounded-md shadow-md">
-                                Delete request
-                              </span>
-                              <div className="w-1.5 h-1.5 bg-gray-900 rotate-45 -mt-0.5"></div>
+                          {/* Delete Request icon button with tooltip */}
+                          {(hasPermission('DELETE_ALLOCATION') || hasPermission('UPDATE_ALLOCATION')) && (
+                            <div className="relative group flex items-center justify-center">
+                              <button
+                                onClick={() => handleDeleteRequest(r)}
+                                disabled={actionLoadingId === r.id}
+                                className="p-1.5 text-gray-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition cursor-pointer disabled:opacity-50 flex items-center justify-center"
+                                title="Delete request"
+                              >
+                                <Trash2 size={15} />
+                              </button>
+                              {/* Hover Tooltip */}
+                              <div className="absolute bottom-full mb-1.5 hidden group-hover:flex flex-col items-center pointer-events-none z-30">
+                                <span className="whitespace-nowrap px-2 py-1 text-[10px] font-bold text-white bg-gray-900 rounded-md shadow-md">
+                                  Delete request
+                                </span>
+                                <div className="w-1.5 h-1.5 bg-gray-900 rotate-45 -mt-0.5"></div>
+                              </div>
                             </div>
-                          </div>
-                        )}
-                      </div>
-                    </td>
+                          )}
+                        </div>
+                      </td>
+                    )}
                   </tr>
                 ))}
               </tbody>
@@ -556,7 +571,7 @@ export default function SubjectPaperRequests() {
 
       {/* Quick Allocate & Fulfill Modal */}
       {allocateModalRequest && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40 backdrop-blur-xs">
+        <div className="fixed inset-0 z-[70] flex items-center justify-center p-4 bg-black/40 backdrop-blur-xs">
           <div className="bg-white rounded-2xl max-w-md w-full shadow-2xl border border-gray-100 overflow-hidden animate-in fade-in zoom-in-95 duration-150">
             {/* Header */}
             <div className="px-5 py-4 border-b border-gray-100 flex items-center justify-between bg-teal-50/50">
@@ -700,6 +715,7 @@ export default function SubjectPaperRequests() {
           </div>
         </div>
       )}
+      </div>
     </div>
   );
 }

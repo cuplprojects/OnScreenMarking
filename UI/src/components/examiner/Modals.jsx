@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from "react";
 import { Type, X, AlertCircle } from "lucide-react";
 
-export const RemarksModal = ({ isOpen, remarks, onClose, onSave }) => {
+export const RemarksModal = ({ isOpen, remarks, onClose, onSave, readOnly = false }) => {
   const [localRemarks, setLocalRemarks] = useState(remarks);
 
   useEffect(() => {
@@ -26,25 +26,47 @@ export const RemarksModal = ({ isOpen, remarks, onClose, onSave }) => {
           </button>
         </div>
         <div className="p-4 space-y-3">
-          <p className="text-xs text-gray-600">Provide overall feedback or observations for this answer script:</p>
+          <p className="text-xs text-gray-600">
+            {readOnly
+              ? "Examiner feedback recorded for this answer script:"
+              : "Provide overall feedback or observations for this answer script:"}
+          </p>
           <textarea
             value={localRemarks}
-            onChange={(e) => setLocalRemarks(e.target.value)}
-            placeholder="Enter feedback or examiner observations..."
-            className="w-full p-3 border border-gray-300 rounded-lg bg-gray-50 text-sm font-medium focus:border-teal-500 focus:bg-white focus:ring-2 focus:ring-teal-100 outline-none transition-all"
+            onChange={(e) => {
+              if (!readOnly) setLocalRemarks(e.target.value);
+            }}
+            readOnly={readOnly}
+            disabled={readOnly}
+            placeholder={readOnly ? "No remarks recorded." : "Enter feedback or examiner observations..."}
+            className={`w-full p-3 border border-gray-300 rounded-lg bg-gray-50 text-sm font-medium outline-none transition-all ${
+              readOnly
+                ? "text-gray-700 cursor-default"
+                : "focus:border-teal-500 focus:bg-white focus:ring-2 focus:ring-teal-100"
+            }`}
             rows="4"
-            autoFocus
+            autoFocus={!readOnly}
           />
           <div className="flex justify-end gap-2 pt-2">
-            <button
-              onClick={() => {
-                onSave(localRemarks);
-                onClose();
-              }}
-              className="px-4 py-2 bg-teal-700 hover:bg-teal-800 text-white rounded-lg text-xs font-bold transition-colors shadow-sm cursor-pointer"
-            >
-              Save Remarks
-            </button>
+            {readOnly ? (
+              <button
+                type="button"
+                onClick={onClose}
+                className="px-4 py-2 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-lg text-xs font-bold transition-colors cursor-pointer"
+              >
+                Close
+              </button>
+            ) : (
+              <button
+                onClick={() => {
+                  onSave(localRemarks);
+                  onClose();
+                }}
+                className="px-4 py-2 bg-teal-700 hover:bg-teal-800 text-white rounded-lg text-xs font-bold transition-colors shadow-sm cursor-pointer"
+              >
+                Save Remarks
+              </button>
+            )}
           </div>
         </div>
       </div>

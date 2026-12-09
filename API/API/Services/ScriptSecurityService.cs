@@ -240,6 +240,11 @@ namespace API.Services
                     return (false, "Access denied. You cannot modify another examiner's marking.", 403);
                 }
 
+                if (marking.Status == MarkingStatus.submitted)
+                {
+                    return (false, "This script marking has already been submitted and locked.", 403);
+                }
+
                 var isAllocated = await _context.Allocations
                     .AnyAsync(a => a.ScriptId == marking.ScriptId && a.ExaminerId == userId.Value && a.AssignmentStatus);
 

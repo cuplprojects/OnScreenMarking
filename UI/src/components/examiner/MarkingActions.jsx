@@ -33,20 +33,51 @@ export const MarkingActions = ({
   );
 };
 
-export const RemarksSection = ({ remarks, onOpenRemarksModal }) => (
-  <div className="shrink-0">
-    <button
-      onClick={onOpenRemarksModal}
-      className="w-full flex items-center justify-between px-3 py-1.5 bg-white border border-gray-300 hover:border-teal-500 rounded-lg shadow-xs text-xs font-semibold text-gray-700 hover:bg-teal-50 hover:text-teal-900 transition-all cursor-pointer"
-      title="Add or edit examiner remarks"
-    >
-      <div className="flex items-center gap-1.5 truncate">
-        <Type size={13} className="text-teal-600 shrink-0" />
-        <span className="truncate text-[11px]">{remarks ? `Remarks: "${remarks.slice(0, 16)}..."` : "Add Remarks"}</span>
+export const RemarksSection = ({ remarks, onOpenRemarksModal, isReadOnly = false }) => {
+  const trimmedRemarks = remarks?.trim();
+  if (isReadOnly && !trimmedRemarks) return null;
+
+  if (isReadOnly) {
+    return (
+      <div className="shrink-0">
+        <button
+          type="button"
+          onClick={onOpenRemarksModal}
+          className="w-full text-left p-2.5 bg-white border border-gray-200 hover:border-teal-400 rounded-lg shadow-xs transition-all cursor-pointer space-y-1"
+          title="View full examiner remarks"
+        >
+          <div className="flex items-center justify-between gap-1.5">
+            <div className="flex items-center gap-1.5">
+              <Type size={12} className="text-teal-600 shrink-0" />
+              <span className="text-[10px] font-bold uppercase tracking-wide text-gray-500">Remarks</span>
+            </div>
+            <span className="text-[9px] bg-gray-100 text-gray-600 px-1.5 py-0.5 rounded border border-gray-200 uppercase font-bold">
+              View
+            </span>
+          </div>
+          <p className="text-[11px] font-medium text-gray-800 line-clamp-3 break-words leading-snug">
+            {trimmedRemarks}
+          </p>
+        </button>
       </div>
-      <span className="text-[9px] bg-gray-100 text-gray-600 px-1.5 py-0.5 rounded border border-gray-200 shrink-0 uppercase font-bold">
-        {remarks ? "Edit" : "+"}
-      </span>
-    </button>
-  </div>
-);
+    );
+  }
+
+  return (
+    <div className="shrink-0">
+      <button
+        onClick={onOpenRemarksModal}
+        className="w-full flex items-center justify-between px-3 py-1.5 bg-white border border-gray-300 hover:border-teal-500 rounded-lg shadow-xs text-xs font-semibold text-gray-700 hover:bg-teal-50 hover:text-teal-900 transition-all cursor-pointer"
+        title="Add or edit examiner remarks"
+      >
+        <div className="flex items-center gap-1.5 truncate">
+          <Type size={13} className="text-teal-600 shrink-0" />
+          <span className="truncate text-[11px]">{trimmedRemarks ? `Remarks: "${trimmedRemarks.slice(0, 16)}..."` : "Add Remarks"}</span>
+        </div>
+        <span className="text-[9px] bg-gray-100 text-gray-600 px-1.5 py-0.5 rounded border border-gray-200 shrink-0 uppercase font-bold">
+          {trimmedRemarks ? "Edit" : "+"}
+        </span>
+      </button>
+    </div>
+  );
+};
