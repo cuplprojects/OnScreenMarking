@@ -32,7 +32,7 @@ const TabBar = () => {
     if (userType === 'admin') {
       links.push({ label: 'Dashboard',          path: '/admin/dashboard',       icon: LayoutDashboard });
       links.push({ label: 'Universities',        path: '/admin/universities',    icon: School });
-      links.push({ label: 'Colleges',            path: '/admin/colleges',        icon: Building2 });
+      // links.push({ label: 'Colleges',            path: '/admin/colleges',        icon: Building2 });
       links.push({ label: 'Departments',         path: '/admin/departments',     icon: Building2 });
       links.push({ label: 'Courses',             path: '/admin/courses',         icon: GraduationCap });
       links.push({ label: 'Subjects',            path: '/admin/subjects',        icon: BookOpen });
@@ -49,9 +49,10 @@ const TabBar = () => {
       if (hasPermission('READ_ROLE')) {
         links.push({ label: 'Roles',             path: '/admin/role-management', icon: Shield });
       }
-      if (hasPermission('VIEW_LOGS')) {
-        links.push({ label: 'Attendance',        path: '/admin/attendance',      icon: Activity });
-      }
+      // Attendance hidden for all roles
+      // if (hasPermission('VIEW_LOGS')) {
+      //   links.push({ label: 'Attendance',        path: '/admin/attendance',      icon: Activity });
+      // }
     } else if (userType === 'coordinator') {
       links.push({ label: 'Dashboard',          path: '/coordinator/dashboard', icon: LayoutDashboard });
       links.push({ label: 'Departments',         path: '/departments',           icon: Building2 });

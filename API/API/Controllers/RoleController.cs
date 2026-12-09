@@ -233,7 +233,11 @@ namespace API.Controllers
         [HttpPut("{roleId}")]
         public async Task<IActionResult> UpdateRole(int roleId, [FromBody] UpdateRoleRequest request)
         {
-            if (!await HasPermissionAsync("UPDATE_ROLE"))
+            var userType = User.FindFirst("userType")?.Value;
+            bool isAdmin = string.Equals(userType, "admin", StringComparison.OrdinalIgnoreCase);
+            bool isCoordinator = string.Equals(userType, "coordinator", StringComparison.OrdinalIgnoreCase);
+
+            if (!await HasPermissionAsync("UPDATE_ROLE") && !(isCoordinator && await HasPermissionAsync("READ_ROLE")))
             {
                 return StatusCode(403, new { success = false, message = "You do not have permission to update roles." });
             }
@@ -251,20 +255,51 @@ namespace API.Controllers
                     return NotFound(new { success = false, message = "Role not found" });
                 }
 
-                // Check if new name conflicts with another role
-                var exists = await _context.Roles.AnyAsync(r => r.RoleId != roleId && r.RoleName.ToLower() == request.RoleName.ToLower().Trim());
-                if (exists)
+                if (!isAdmin)
                 {
-                    return BadRequest(new { success = false, message = $"Another role named '{request.RoleName}' already exists" });
+                    if (!isCoordinator)
+                    {
+                        return StatusCode(403, new { success = false, message = "You do not have permission to update roles." });
+                    }
+
+                    var callerRole = await _context.Roles
+                        .FirstOrDefaultAsync(r => r.RoleName.ToLower() == (userType ?? "").ToLower());
+                    int callerLevel = callerRole?.HierarchyLevel ?? 2;
+
+                    if (role.RoleName.Equals("Admin", StringComparison.OrdinalIgnoreCase) ||
+                        role.RoleName.Equals("Coordinator", StringComparison.OrdinalIgnoreCase) ||
+                        role.RoleName.Equals(userType, StringComparison.OrdinalIgnoreCase) ||
+                        role.HierarchyLevel < callerLevel)
+                    {
+                        return StatusCode(403, new { success = false, message = "Coordinators can only update permissions of roles below them." });
+                    }
                 }
 
-                role.RoleName = request.RoleName.Trim();
-                role.Description = request.Description?.Trim();
-                role.HierarchyLevel = request.HierarchyLevel;
-                if (request.IsActive.HasValue)
+                if (isAdmin)
                 {
-                    role.IsActive = request.IsActive.Value;
+                    // Check if new name conflicts with another role
+                    var exists = await _context.Roles.AnyAsync(r => r.RoleId != roleId && r.RoleName.ToLower() == request.RoleName.ToLower().Trim());
+                    if (exists)
+                    {
+                        return BadRequest(new { success = false, message = $"Another role named '{request.RoleName}' already exists" });
+                    }
+
+                    role.RoleName = request.RoleName.Trim();
+                    role.Description = request.Description?.Trim();
+                    role.HierarchyLevel = request.HierarchyLevel;
+                    if (request.IsActive.HasValue)
+                    {
+                        role.IsActive = request.IsActive.Value;
+                    }
                 }
+                else
+                {
+                    if (request.IsActive.HasValue)
+                    {
+                        role.IsActive = request.IsActive.Value;
+                    }
+                }
+
                 role.PermissionsList = request.Permissions ?? new List<string>();
                 role.UpdatedAt = DateTime.UtcNow;
 
@@ -294,6 +329,15 @@ namespace API.Controllers
                 if (role == null)
                 {
                     return NotFound(new { success = false, message = "Role not found" });
+                }
+
+                var userType = User.FindFirst("userType")?.Value;
+                bool isAdmin = string.Equals(userType, "admin", StringComparison.OrdinalIgnoreCase);
+                if (!isAdmin && (role.RoleName.Equals("Admin", StringComparison.OrdinalIgnoreCase) ||
+                                 role.RoleName.Equals("Coordinator", StringComparison.OrdinalIgnoreCase) ||
+                                 role.RoleName.Equals(userType, StringComparison.OrdinalIgnoreCase)))
+                {
+                    return StatusCode(403, new { success = false, message = "You cannot delete this role." });
                 }
 
                 var roleName = role.RoleName;

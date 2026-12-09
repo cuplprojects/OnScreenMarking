@@ -15,7 +15,8 @@ import { encryptId } from '../utils/encryption';
 function useNavGroups(userType, hasPermission) {
   const location = useLocation();
   const searchParams = new URLSearchParams(location.search);
-  const urlEncryptedProjId = searchParams.get('projectId');
+  const isReportsRoute = location.pathname === '/reports' || location.pathname === '/admin/reports';
+  const urlEncryptedProjId = isReportsRoute ? null : searchParams.get('projectId');
   const urlUniversityId = searchParams.get('universityId');
 
   const selectedProjectId = sessionStorage.getItem('selectedProjectId');
@@ -67,12 +68,14 @@ function useNavGroups(userType, hasPermission) {
   if (hasPermission('READ_PROJECT')) {
     academicItems.push({ label: 'Project Config', path: isAdmin ? '/admin/project-dashboard' : '/project-dashboard', icon: Briefcase });
   }
-  if (hasPermission('READ_COLLEGE')) {
-    academicItems.push({ label: 'Colleges', path: '/admin/colleges', icon: Building2 });
-  }
-  if (hasPermission('VIEW_LOGS') || hasPermission('READ_ATTENDANCE')) {
-    academicItems.push({ label: 'Attendance Audit', path: '/admin/attendance', icon: Activity });
-  }
+  // Colleges hidden for all roles
+  // if (hasPermission('READ_COLLEGE')) {
+  //   academicItems.push({ label: 'Colleges', path: '/admin/colleges', icon: Building2 });
+  // }
+  // Attendance hidden for all roles
+  // if (hasPermission('VIEW_LOGS') || hasPermission('READ_ATTENDANCE')) {
+  //   academicItems.push({ label: 'Attendance Audit', path: '/admin/attendance', icon: Activity });
+  // }
   if (academicItems.length > 0) {
     groups.push({ label: 'Academic Setup', items: academicItems });
   }
@@ -99,7 +102,7 @@ function useNavGroups(userType, hasPermission) {
   if (hasPermission('MANAGE_QUESTIONS')) {
     examItems.push({ label: 'Question Types', path: isAdmin ? '/admin/question-types' : '/question-types', icon: Layers });
   }
-  if (hasPermission('READ_SCRIPT')) {
+  if (userType === 'examiner' && hasPermission('READ_SCRIPT')) {
     examItems.push({ label: 'Scripts', path: '/scripts', icon: FileText });
   }
   if (canReadProjects && (isAdmin || isCoordinator || hasPermission('VIEW_REPORTS'))) {

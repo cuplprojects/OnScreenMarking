@@ -225,8 +225,8 @@ export default function Settings() {
           </div>
         </div>
 
-        {/* 2-COLUMN GRID WITH 4 DIVS */}
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        {/* SINGLE FULL-WIDTH BOX (OTHER SETTINGS BOXES COMMENTED OUT) */}
+        <div className="grid grid-cols-1 gap-4">
 
           {/* DIV 1: SCRIPT ASSIGNMENT CONFIGURATION */}
           <div className="bg-white rounded-xl border border-gray-100 shadow-sm p-5 space-y-4">
@@ -389,7 +389,8 @@ export default function Settings() {
             </div>
           </div>
 
-          {/* DIV 2: MARKING INTERFACE PREFERENCES */}
+          {/*
+          DIV 2: MARKING INTERFACE PREFERENCES
           <div className="bg-white rounded-xl border border-gray-100 shadow-sm p-5 space-y-4">
             <div className="flex items-center gap-3 pb-3 border-b border-gray-100">
               <div className="w-8 h-8 rounded-lg bg-amber-50 text-amber-700 flex items-center justify-center border border-amber-100 shadow-xs shrink-0">
@@ -443,7 +444,6 @@ export default function Settings() {
               </div>
             </div>
 
-            {/* Toggle Switches */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 pt-2 border-t border-gray-100">
               <div className="flex items-center justify-between p-3 rounded-lg border border-gray-100 bg-gray-50/50">
                 <div>
@@ -491,7 +491,7 @@ export default function Settings() {
             </div>
           </div>
 
-          {/* DIV 3: NOTIFICATION ALERTS */}
+          DIV 3: NOTIFICATION ALERTS
           <div className="bg-white rounded-xl border border-gray-100 shadow-sm p-5 space-y-3.5">
             <div className="flex items-center gap-3 pb-3 border-b border-gray-100">
               <div className="w-8 h-8 rounded-lg bg-emerald-50 text-emerald-700 flex items-center justify-center border border-emerald-100 shadow-xs shrink-0">
@@ -574,7 +574,7 @@ export default function Settings() {
             </div>
           </div>
 
-          {/* DIV 4: SECURITY & COMPLIANCE */}
+          DIV 4: SECURITY & COMPLIANCE
           <div className="bg-white rounded-xl border border-gray-100 shadow-sm p-5 space-y-3.5">
             <div className="flex items-center gap-3 pb-3 border-b border-gray-100">
               <div className="w-8 h-8 rounded-lg bg-rose-50 text-rose-700 flex items-center justify-center border border-rose-100 shadow-xs shrink-0">
@@ -648,6 +648,7 @@ export default function Settings() {
               </div>
             </div>
           </div>
+          */}
 
         </div>
 
