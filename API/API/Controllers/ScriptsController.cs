@@ -862,9 +862,42 @@ namespace API.Controllers
                     .AsNoTracking()
                     .Where(s => scriptIds.Contains(s.Id));
 
-                if (!string.IsNullOrEmpty(statusFilter) && statusFilter != "all" && Enum.TryParse<ScriptStatus>(statusFilter.Replace("-", "_"), true, out var parsedFilter))
+                if (!string.IsNullOrEmpty(statusFilter) && !string.Equals(statusFilter, "all", StringComparison.OrdinalIgnoreCase))
                 {
-                    query = query.Where(s => s.Status == parsedFilter);
+                    var normalizedStatus = statusFilter.Trim().Replace("-", "_").Replace(" ", "_").ToLowerInvariant();
+                    if (normalizedStatus == "pending" || normalizedStatus == "allocated")
+                    {
+                        query = query.Where(s =>
+                            (s.Status == ScriptStatus.pending || s.Status == ScriptStatus.allocated) &&
+                            !_context.Markings.Any(m =>
+                                m.ScriptId == s.Id &&
+                                m.ExaminerId == examinerId &&
+                                (m.Status == MarkingStatus.draft || m.Status == MarkingStatus.in_progress || m.Status == MarkingStatus.submitted)));
+                    }
+                    else if (normalizedStatus == "marking" || normalizedStatus == "in_progress" || normalizedStatus == "draft")
+                    {
+                        query = query.Where(s =>
+                            s.Status != ScriptStatus.completed &&
+                            (s.Status == ScriptStatus.marking ||
+                             s.Status == ScriptStatus.in_progress ||
+                             _context.Markings.Any(m =>
+                                 m.ScriptId == s.Id &&
+                                 m.ExaminerId == examinerId &&
+                                 (m.Status == MarkingStatus.draft || m.Status == MarkingStatus.in_progress))));
+                    }
+                    else if (normalizedStatus == "completed" || normalizedStatus == "submitted")
+                    {
+                        query = query.Where(s =>
+                            s.Status == ScriptStatus.completed ||
+                            _context.Markings.Any(m =>
+                                m.ScriptId == s.Id &&
+                                m.ExaminerId == examinerId &&
+                                m.Status == MarkingStatus.submitted));
+                    }
+                    else if (Enum.TryParse<ScriptStatus>(normalizedStatus, true, out var parsedFilter))
+                    {
+                        query = query.Where(s => s.Status == parsedFilter);
+                    }
                 }
 
                 if (subjectFilter.HasValue)
@@ -889,7 +922,11 @@ namespace API.Controllers
                     var summaryQuery = query.Select(s => new
                     {
                         id = s.Id,
-                        status = s.Status,
+                        status = _context.Markings.Any(m => m.ScriptId == s.Id && m.ExaminerId == examinerId && m.Status == MarkingStatus.submitted)
+                            ? ScriptStatus.completed
+                            : (s.Status != ScriptStatus.completed && (s.Status == ScriptStatus.marking || s.Status == ScriptStatus.in_progress || _context.Markings.Any(m => m.ScriptId == s.Id && m.ExaminerId == examinerId && (m.Status == MarkingStatus.draft || m.Status == MarkingStatus.in_progress))))
+                                ? ScriptStatus.in_progress
+                                : s.Status,
                         totalMarks = s.TotalMarks,
                         paperId = s.ProjectPaper != null ? (int?)s.ProjectPaper.PaperId : null,
                         paperName = s.ProjectPaper != null && s.ProjectPaper.Paper != null ? s.ProjectPaper.Paper.PaperName : null,
@@ -929,8 +966,26 @@ namespace API.Controllers
                     
                     if (sortField.Equals("rollNumber", StringComparison.OrdinalIgnoreCase))
                         detailedQuery = isDesc ? detailedQuery.OrderByDescending(s => s.RollNumber) : detailedQuery.OrderBy(s => s.RollNumber);
+                    else if (sortField.Equals("barcode", StringComparison.OrdinalIgnoreCase))
+                        detailedQuery = isDesc ? detailedQuery.OrderByDescending(s => s.GeneratedBarcode) : detailedQuery.OrderBy(s => s.GeneratedBarcode);
+                    else if (sortField.Equals("paperName", StringComparison.OrdinalIgnoreCase))
+                        detailedQuery = isDesc ? detailedQuery.OrderByDescending(s => s.ProjectPaper.Paper != null ? s.ProjectPaper.Paper.PaperName : "") : detailedQuery.OrderBy(s => s.ProjectPaper.Paper != null ? s.ProjectPaper.Paper.PaperName : "");
                     else if (sortField.Equals("status", StringComparison.OrdinalIgnoreCase))
-                        detailedQuery = isDesc ? detailedQuery.OrderByDescending(s => s.Status) : detailedQuery.OrderBy(s => s.Status);
+                    {
+                        detailedQuery = isDesc
+                            ? detailedQuery.OrderByDescending(s =>
+                                _context.Markings.Any(m => m.ScriptId == s.Id && m.ExaminerId == examinerId && m.Status == MarkingStatus.submitted)
+                                    ? 2
+                                    : (s.Status != ScriptStatus.completed && (s.Status == ScriptStatus.marking || s.Status == ScriptStatus.in_progress || _context.Markings.Any(m => m.ScriptId == s.Id && m.ExaminerId == examinerId && (m.Status == MarkingStatus.draft || m.Status == MarkingStatus.in_progress))))
+                                        ? 1
+                                        : 0)
+                            : detailedQuery.OrderBy(s =>
+                                _context.Markings.Any(m => m.ScriptId == s.Id && m.ExaminerId == examinerId && m.Status == MarkingStatus.submitted)
+                                    ? 2
+                                    : (s.Status != ScriptStatus.completed && (s.Status == ScriptStatus.marking || s.Status == ScriptStatus.in_progress || _context.Markings.Any(m => m.ScriptId == s.Id && m.ExaminerId == examinerId && (m.Status == MarkingStatus.draft || m.Status == MarkingStatus.in_progress))))
+                                        ? 1
+                                        : 0);
+                    }
                     else if (sortField.Equals("submittedAt", StringComparison.OrdinalIgnoreCase))
                         detailedQuery = isDesc ? detailedQuery.OrderByDescending(s => s.SubmittedAt ?? s.CreatedAt) : detailedQuery.OrderBy(s => s.SubmittedAt ?? s.CreatedAt);
                     else if (sortField.Equals("totalMarks", StringComparison.OrdinalIgnoreCase))
@@ -948,8 +1003,26 @@ namespace API.Controllers
                     .Take(pageSize)
                     .ToListAsync();
 
+                var pageScriptIds = scripts.Select(s => s.Id).ToList();
+                var examinerMarkings = await _context.Markings
+                    .AsNoTracking()
+                    .Where(m => m.ExaminerId == examinerId && pageScriptIds.Contains(m.ScriptId))
+                    .OrderByDescending(m => m.Status == MarkingStatus.submitted)
+                    .ThenByDescending(m => m.UpdatedAt)
+                    .ToListAsync();
+
                 var scriptDtos = scripts.Select(s => {
                     var alloc = allocations.FirstOrDefault(a => a.ScriptId == s.Id);
+                    var marking = examinerMarkings.FirstOrDefault(m => m.ScriptId == s.Id);
+                    var effectiveStatus = marking?.Status == MarkingStatus.submitted
+                        ? ScriptStatus.completed
+                        : (s.Status != ScriptStatus.completed &&
+                           (s.Status == ScriptStatus.marking ||
+                            s.Status == ScriptStatus.in_progress ||
+                            marking?.Status == MarkingStatus.draft ||
+                            marking?.Status == MarkingStatus.in_progress))
+                            ? ScriptStatus.in_progress
+                            : s.Status;
                     var subjectPaper = s.ProjectPaper?.Paper?.SubjectPapers?.FirstOrDefault();
                     return new ScriptDto
                     {
@@ -962,7 +1035,7 @@ namespace API.Controllers
                         BatchId = s.BatchId ?? s.ProjectPaper?.BatchId,
                         MaxMarks = s.ProjectPaper?.Paper?.MaxMarks ?? 100,
                         CleanPdfUrl = s.CleanPdfUrl,
-                        Status = s.Status,
+                        Status = effectiveStatus,
                         IsReEvaluationRequested = s.IsReEvaluationRequested,
                         RollNumber = s.RollNumber,
                         TotalMarks = s.TotalMarks,

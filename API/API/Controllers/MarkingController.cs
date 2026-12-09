@@ -314,6 +314,11 @@ namespace API.Controllers
                             .ThenInclude(s => s.ProjectPaper).ThenInclude(pp => pp.Paper)
                         .FirstOrDefaultAsync(m => m.ScriptId == scriptId && m.ExaminerId == examinerId);
 
+                    if (marking != null && marking.Status == MarkingStatus.submitted)
+                    {
+                        return StatusCode(403, new { success = false, message = "This script marking has already been submitted and locked." });
+                    }
+
                     if (marking == null)
                     {
                         var allocation = await _context.Allocations

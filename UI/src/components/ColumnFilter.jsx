@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import { Filter, X, Check } from 'lucide-react';
 
 export default function ColumnFilter({ columnKey, currentFilter, setFilter, placeholder = "Search...", options = null, title = null, align = "left" }) {
@@ -6,20 +7,28 @@ export default function ColumnFilter({ columnKey, currentFilter, setFilter, plac
   const [value, setValue] = useState(currentFilter || '');
   const [popoverPos, setPopoverPos] = useState({ top: 0, left: 0 });
   const wrapperRef = useRef(null);
+  const popoverRef = useRef(null);
 
   const updatePosition = () => {
     if (!wrapperRef.current) return;
     const rect = wrapperRef.current.getBoundingClientRect();
     const width = 192; // w-48
+    const estimatedHeight = 112;
     const rawLeft = align === 'right' ? rect.right - width : rect.left;
     const clampedLeft = Math.min(window.innerWidth - width - 8, Math.max(8, rawLeft));
-    setPopoverPos({ top: rect.bottom + 4, left: clampedLeft });
+    const fitsBelow = rect.bottom + 4 + estimatedHeight <= window.innerHeight - 8;
+    const top = fitsBelow
+      ? rect.bottom + 4
+      : Math.max(8, rect.top - estimatedHeight - 4);
+    setPopoverPos({ top, left: clampedLeft });
   };
 
-  // Close when clicking outside
+  // Close when clicking outside both trigger wrapper and portaled popover
   useEffect(() => {
     function handleClickOutside(event) {
-      if (wrapperRef.current && !wrapperRef.current.contains(event.target)) {
+      const clickedInsideTrigger = wrapperRef.current && wrapperRef.current.contains(event.target);
+      const clickedInsidePopover = popoverRef.current && popoverRef.current.contains(event.target);
+      if (!clickedInsideTrigger && !clickedInsidePopover) {
         setIsOpen(false);
       }
     }
@@ -80,8 +89,9 @@ export default function ColumnFilter({ columnKey, currentFilter, setFilter, plac
         <Filter size={12} />
       </button>
 
-      {isOpen && (
+      {isOpen && createPortal(
         <div
+          ref={popoverRef}
           style={{ position: 'fixed', top: `${popoverPos.top}px`, left: `${popoverPos.left}px`, zIndex: 9999 }}
           className="w-48 bg-white border border-gray-200 rounded-xl shadow-xl overflow-hidden font-sans"
           onClick={(e) => e.stopPropagation()}
@@ -131,7 +141,8 @@ export default function ColumnFilter({ columnKey, currentFilter, setFilter, plac
               </button>
             </div>
           </form>
-        </div>
+        </div>,
+        document.body
       )}
     </div>
   );

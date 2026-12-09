@@ -8,7 +8,6 @@ import {
   ArrowUp, 
   ArrowDown, 
   ArrowUpDown, 
-  ChevronDown,
   FileText,
   Zap,
   X
@@ -17,8 +16,35 @@ import { useAuth } from '../context/AuthContext';
 import apiCall from '../services/api';
 import { useTable } from '../services/tableService';
 import TablePagination from '../components/TablePagination';
+import ColumnFilter from '../components/ColumnFilter';
 import { ScriptStatus } from '../constants/enums';
 import { encryptId } from '../utils/encryption';
+
+const ScriptSortHeader = ({ label, field, sortField, sortOrder, handleSort, isCenter = false, filterElement = null }) => {
+  const isSorted = sortField === field;
+  return (
+    <th
+      onClick={() => handleSort(field)}
+      className={`px-5 py-3.5 cursor-pointer hover:bg-gray-100/80 transition-colors select-none group/header ${isCenter ? 'text-center' : ''}`}
+    >
+      <div className={`flex items-center gap-1.5 ${isCenter ? 'justify-center' : ''}`}>
+        <span className="text-[10px] font-black text-gray-400 uppercase tracking-widest">{label}</span>
+        <span className="text-gray-400 group-hover/header:text-gray-655 transition-colors flex items-center">
+          {isSorted ? (
+            sortOrder === 'asc' ? <ArrowUp size={12} /> : <ArrowDown size={12} />
+          ) : (
+            <ArrowUpDown size={12} className="opacity-40 group-hover/header:opacity-100" />
+          )}
+        </span>
+        {filterElement && (
+          <span onClick={(e) => e.stopPropagation()} className="inline-flex items-center">
+            {filterElement}
+          </span>
+        )}
+      </div>
+    </th>
+  );
+};
 
 const Scripts = () => {
   const navigate = useNavigate();
@@ -72,7 +98,7 @@ const Scripts = () => {
     handleSort,
   } = useTable({
     fetchFn,
-    initialParams: { pageSize: 10, statusFilter: 'all' }
+    initialParams: { pageSize: 10, filters: { statusFilter: '' } }
   });
 
   const handleStartMarking = (script) => {
@@ -91,27 +117,6 @@ const Scripts = () => {
         questionPaperPdfUrl: script.questionPaperPdfUrl || ''
       }
     });
-  };
-
-  const SortHeader = ({ label, field, isCenter = false }) => {
-    const isSorted = sortField === field;
-    return (
-      <th 
-        onClick={() => handleSort(field)}
-        className={`px-5 py-3.5 cursor-pointer hover:bg-gray-100/80 transition-colors select-none group/header ${isCenter ? 'text-center' : ''}`}
-      >
-        <div className={`flex items-center gap-1.5 ${isCenter ? 'justify-center' : ''}`}>
-          <span className="text-[10px] font-black text-gray-400 uppercase tracking-widest">{label}</span>
-          <span className="text-gray-400 group-hover/header:text-gray-655 transition-colors flex items-center">
-            {isSorted ? (
-              sortOrder === 'asc' ? <ArrowUp size={12} /> : <ArrowDown size={12} />
-            ) : (
-              <ArrowUpDown size={12} className="opacity-40 group-hover/header:opacity-100" />
-            )}
-          </span>
-        </div>
-      </th>
-    );
   };
 
   return (
@@ -148,23 +153,6 @@ const Scripts = () => {
                   </button>
                 )}
               </div>
-              
-              {/* Status Dropdown */}
-              <div className="relative">
-                <select
-                  value={filters.statusFilter || 'all'}
-                  onChange={(e) => setFilter('statusFilter', e.target.value)}
-                  className="appearance-none flex items-center justify-center gap-1.5 px-4 py-2 pr-8 rounded-xl font-bold text-xs uppercase tracking-wider transition-all duration-200 cursor-pointer shadow-sm border border-gray-200 bg-white text-gray-700 hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-teal-500/20 focus:border-teal-500"
-                >
-                  <option value="all">All Status</option>
-                  <option value="pending">Pending</option>
-                  <option value="marking">In Progress</option>
-                  <option value="completed">Completed</option>
-                </select>
-                <div className="absolute inset-y-0 right-3 flex items-center pointer-events-none text-gray-500">
-                  <ChevronDown size={14} />
-                </div>
-              </div>
             </div>
           </div>
         </div>
@@ -176,37 +164,61 @@ const Scripts = () => {
             <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-teal-600"></div>
             <span>Fetching allocated scripts...</span>
           </div>
-        ) : scripts.length === 0 ? (
-          <div className="flex flex-col items-center justify-center py-12 text-center text-gray-450 space-y-2">
-            <FileText size={38} className="mx-auto text-gray-305 opacity-80" />
-            <p className="text-xs font-bold uppercase tracking-wider">No matching scripts found</p>
-            <p className="text-[10px] text-gray-400">Try adjusting your search query or status filter</p>
-          </div>
         ) : (
           <div className="overflow-x-auto bg-white relative">
-            <TablePagination
-              page={page}
-              totalPages={totalPages}
-              totalCount={totalCount}
-              pageSize={pageSize}
-              setPage={setPage}
-              setPageSize={setPageSize}
-              position="top"
-            />
+            {scripts.length > 0 && (
+              <TablePagination
+                page={page}
+                totalPages={totalPages}
+                totalCount={totalCount}
+                pageSize={pageSize}
+                setPage={setPage}
+                setPageSize={setPageSize}
+                position="top"
+              />
+            )}
             <table className="w-full text-left min-w-[900px] border-collapse">
               <thead className="bg-gray-50 border-b border-gray-100 text-[10px] font-black text-gray-450 uppercase tracking-widest select-none sticky top-0 z-10 shadow-sm">
                 <tr>
-                  <SortHeader label="Barcode / Script ID" field="barcode" />
-                  <SortHeader label="Subject" field="subjectName" />
-                  <SortHeader label="Paper Name" field="paperName" />
-                  <SortHeader label="Status" field="status" />
-                  <SortHeader label="Marks Obtained" field="totalMarks" />
-                  <SortHeader label="Last Activity" field="submittedAt" />
+                  <ScriptSortHeader label="Barcode / Script ID" field="barcode" sortField={sortField} sortOrder={sortOrder} handleSort={handleSort} />
+                  <ScriptSortHeader label="Subject" field="subjectName" sortField={sortField} sortOrder={sortOrder} handleSort={handleSort} />
+                  <ScriptSortHeader label="Paper Name" field="paperName" sortField={sortField} sortOrder={sortOrder} handleSort={handleSort} />
+                  <ScriptSortHeader
+                    label="Status"
+                    field="status"
+                    sortField={sortField}
+                    sortOrder={sortOrder}
+                    handleSort={handleSort}
+                    filterElement={
+                      <ColumnFilter
+                        columnKey="statusFilter"
+                        currentFilter={filters.statusFilter && filters.statusFilter !== 'all' ? filters.statusFilter : ''}
+                        setFilter={(_, val) => setFilter('statusFilter', val || 'all')}
+                        title="Filter by Status"
+                        options={[
+                          { label: 'Pending', value: 'pending' },
+                          { label: 'In Progress', value: 'marking' },
+                          { label: 'Completed', value: 'completed' }
+                        ]}
+                      />
+                    }
+                  />
+                  <ScriptSortHeader label="Marks Obtained" field="totalMarks" sortField={sortField} sortOrder={sortOrder} handleSort={handleSort} />
+                  <ScriptSortHeader label="Last Activity" field="submittedAt" sortField={sortField} sortOrder={sortOrder} handleSort={handleSort} />
                   <th className="px-5 py-3.5 text-[10px] font-black text-gray-400 uppercase tracking-widest text-right">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-50">
-                {scripts.map((script) => (
+                {scripts.length === 0 ? (
+                  <tr>
+                    <td colSpan={7} className="py-12 text-center text-gray-450 space-y-2">
+                      <FileText size={38} className="mx-auto text-gray-300 opacity-80" />
+                      <p className="text-xs font-bold uppercase tracking-wider">No matching scripts found</p>
+                      <p className="text-[10px] text-gray-400">Try adjusting your search query or status filter</p>
+                    </td>
+                  </tr>
+                ) : (
+                scripts.map((script) => (
                   <tr key={script.id} className="hover:bg-gray-50/50 transition-colors group">
                     <td className="px-5 py-3 font-bold text-xs text-gray-900">
                       {script.generatedBarcode}
@@ -222,15 +234,15 @@ const Scripts = () => {
                         className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider border ${
                           script.status === ScriptStatus.COMPLETED
                             ? 'bg-emerald-50 text-emerald-700 border-emerald-100'
-                            : (script.status === ScriptStatus.MARKING || script.status === ScriptStatus.IN_PROGRESS)
-                            ? 'bg-amber-50 text-amber-705 border-amber-100 animate-pulse'
+                            : (script.status === ScriptStatus.MARKING || script.status === ScriptStatus.IN_PROGRESS || script.status === 'draft')
+                            ? 'bg-amber-50 text-amber-700 border-amber-100'
                             : 'bg-rose-50 text-rose-700 border-rose-100'
                         }`}
                       >
                         <span className={`w-1 h-1 rounded-full ${
-                          script.status === ScriptStatus.COMPLETED ? 'bg-emerald-500' : (script.status === ScriptStatus.MARKING || script.status === ScriptStatus.IN_PROGRESS) ? 'bg-amber-500' : 'bg-rose-500'
+                          script.status === ScriptStatus.COMPLETED ? 'bg-emerald-500' : (script.status === ScriptStatus.MARKING || script.status === ScriptStatus.IN_PROGRESS || script.status === 'draft') ? 'bg-amber-500' : 'bg-rose-500'
                         }`}></span>
-                        {script.status === ScriptStatus.COMPLETED ? 'Completed' : (script.status === ScriptStatus.MARKING || script.status === ScriptStatus.IN_PROGRESS) ? 'In Progress' : 'Pending'}
+                        {script.status === ScriptStatus.COMPLETED ? 'Completed' : (script.status === ScriptStatus.MARKING || script.status === ScriptStatus.IN_PROGRESS || script.status === 'draft') ? 'In Progress' : 'Pending'}
                       </span>
                     </td>
                     <td className="px-5 py-3 font-black text-xs text-gray-900">
@@ -243,7 +255,7 @@ const Scripts = () => {
                       )}
                     </td>
                     <td className="px-5 py-3 text-[10px] text-gray-500 font-medium">
-                      {new Date(script.submittedAt || script.createdAt).toLocaleDateString()}
+                      {(script.submittedAt || script.createdAt) ? new Date(script.submittedAt || script.createdAt).toLocaleDateString() : '—'}
                     </td>
                     <td className="px-5 py-3 text-right">
                       {(hasPermission('CREATE_MARKING') || hasPermission('UPDATE_MARKING') || hasPermission('READ_MARKING')) && (
@@ -267,7 +279,8 @@ const Scripts = () => {
                       )}
                     </td>
                   </tr>
-                ))}
+                ))
+                )}
               </tbody>
             </table>
           </div>
