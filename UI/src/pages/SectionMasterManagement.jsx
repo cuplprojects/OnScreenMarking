@@ -279,13 +279,9 @@ export default function SectionMasterManagement() {
           return false;
         }
 
-        const cleanGroup = (g, secName) => {
-          const str = (g || '').trim().toLowerCase();
-          if (!str || str === `${secName.toLowerCase()}-optional`) return '';
-          return str;
-        };
+        const cleanGroup = (g) => (g || '').trim().toLowerCase();
 
-        if (cleanGroup(cq.optionalGroupCode, cSec.name) !== cleanGroup(eq.optionalGroupCode, eSec.name)) {
+        if (cleanGroup(cq.optionalGroupCode) !== cleanGroup(eq.optionalGroupCode)) {
           return false;
         }
       }
@@ -345,20 +341,59 @@ export default function SectionMasterManagement() {
     const groupTotals = Object.values(groupedByCode).map(qMap => Math.max(...Object.values(qMap)));
     const standaloneTotals = Object.values(standaloneOptByQNo).sort((a, b) => b - a);
 
-    const compulsorySum = compulsoryTotals.reduce((s, m) => s + m, 0);
+    let compulsorySum = compulsoryTotals.reduce((s, m) => s + m, 0);
     const groupSum = groupTotals.reduce((s, m) => s + m, 0);
 
     let standaloneSum = 0;
+    const maxAttempt = parseInt(sec?.maxQuestionsToAttempt, 10);
     if (standaloneTotals.length > 0) {
-      const maxAttempt = parseInt(sec?.maxQuestionsToAttempt, 10);
       const fixedUnitsCount = compulsoryTotals.length + groupTotals.length;
       const allowedStandaloneSlots = maxAttempt > 0
         ? Math.max(0, maxAttempt - fixedUnitsCount)
         : standaloneTotals.length;
       standaloneSum = standaloneTotals.slice(0, allowedStandaloneSlots).reduce((s, m) => s + m, 0);
+    } else if (maxAttempt > 0 && (compulsoryTotals.length + groupTotals.length) > maxAttempt) {
+      const allowedCompulsorySlots = Math.max(0, maxAttempt - groupTotals.length);
+      compulsorySum = [...compulsoryTotals]
+        .sort((a, b) => b - a)
+        .slice(0, allowedCompulsorySlots)
+        .reduce((s, m) => s + m, 0);
     }
 
     return parseFloat((compulsorySum + groupSum + standaloneSum).toFixed(2));
+  };
+
+  // Validate that all distinct questions in any Optional Group share identical total marks
+  const getSectionGroupMismatch = (sec) => {
+    const groupQuestionsMap = {};
+    (sec?.questions || []).forEach(q => {
+      const code = q.optionalGroupCode ? q.optionalGroupCode.trim().toUpperCase() : '';
+      if (code) {
+        if (!groupQuestionsMap[code]) groupQuestionsMap[code] = {};
+        const qKey = String(q.questionNo || '').trim().toUpperCase();
+        if (!groupQuestionsMap[code][qKey]) {
+          groupQuestionsMap[code][qKey] = { qNo: q.questionNo, parts: [], totalMarks: 0 };
+        }
+        groupQuestionsMap[code][qKey].totalMarks += (parseFloat(q.marks) || 0);
+        if (q.part && q.part !== 'Part') {
+          groupQuestionsMap[code][qKey].parts.push(q.part);
+        }
+      }
+    });
+
+    for (const [code, qDict] of Object.entries(groupQuestionsMap)) {
+      const qList = Object.values(qDict);
+      if (qList.length > 1) {
+        const firstTotal = qList[0].totalMarks;
+        const mismatchedQ = qList.find(q => Math.abs(q.totalMarks - firstTotal) > 0.001);
+        if (mismatchedQ) {
+          const q1Label = qList[0].parts.length > 0 ? `Q${qList[0].qNo} (${qList[0].parts.join(', ')})` : `Q${qList[0].qNo}`;
+          const q2Label = mismatchedQ.parts.length > 0 ? `Q${mismatchedQ.qNo} (${mismatchedQ.parts.join(', ')})` : `Q${mismatchedQ.qNo}`;
+          return { code, q1Label, firstTotal, q2Label, secondTotal: mismatchedQ.totalMarks };
+        }
+      }
+    }
+    return null;
   };
 
   // Update a field in the active section
@@ -927,41 +962,29 @@ export default function SectionMasterManagement() {
         }
       }
 
-      // Validate that questions sharing the same Optional Group have identical total marks per question number
-      const groupQuestionsMap = {};
-      (sec.questions || []).forEach(q => {
-        const code = q.optionalGroupCode ? q.optionalGroupCode.trim().toUpperCase() : '';
-        if (code) {
-          if (!groupQuestionsMap[code]) {
-            groupQuestionsMap[code] = {};
-          }
-          const qKey = String(q.questionNo || '').trim().toUpperCase();
-          if (!groupQuestionsMap[code][qKey]) {
-            groupQuestionsMap[code][qKey] = { qNo: q.questionNo, parts: [], totalMarks: 0 };
-          }
-          groupQuestionsMap[code][qKey].totalMarks += (parseFloat(q.marks) || 0);
-          if (q.part && q.part !== 'Part') {
-            groupQuestionsMap[code][qKey].parts.push(q.part);
-          }
-        }
-      });
-
-      for (const [code, qDict] of Object.entries(groupQuestionsMap)) {
-        const qList = Object.values(qDict);
-        if (qList.length > 1) {
-          const firstTotal = qList[0].totalMarks;
-          const mismatchedQ = qList.find(q => Math.abs(q.totalMarks - firstTotal) > 0.001);
-          if (mismatchedQ) {
-            const q1Label = qList[0].parts.length > 0 ? `Q${qList[0].qNo} (${qList[0].parts.join(', ')})` : `Q${qList[0].qNo}`;
-            const q2Label = mismatchedQ.parts.length > 0 ? `Q${mismatchedQ.qNo} (${mismatchedQ.parts.join(', ')})` : `Q${mismatchedQ.qNo}`;
-            message.error(`Questions in Optional Group '${code}' in '${secName}' must have identical total marks. ${q1Label} has ${firstTotal}m, but ${q2Label} has ${mismatchedQ.totalMarks}m.`);
-            setActiveSectionIdx(idx);
-            return;
-          }
-        }
+      // 8b. Validate Max Attempt does not exceed distinct questions count
+      const distinctQCount = new Set((sec.questions || []).map(q => String(q.questionNo || '').trim().toUpperCase()).filter(Boolean)).size;
+      const maxAttemptVal = parseInt(sec.maxQuestionsToAttempt, 10) || 0;
+      if (maxAttemptVal <= 0) {
+        message.error(`Max Attempt in '${secName}' must be at least 1.`);
+        setActiveSectionIdx(idx);
+        return;
+      }
+      if (distinctQCount > 0 && maxAttemptVal > distinctQCount) {
+        message.error(`Max Attempt (${maxAttemptVal}) in '${secName}' cannot exceed total questions (${distinctQCount}).`);
+        setActiveSectionIdx(idx);
+        return;
       }
 
-      // 9. Prevent sum of question marks from exceeding section Total Marks
+      // 8c. Validate that questions sharing the same Optional Group have identical total marks per question number
+      const groupMismatch = getSectionGroupMismatch(sec);
+      if (groupMismatch) {
+        message.error(`Questions in Optional Group '${groupMismatch.code}' in '${secName}' must have identical total marks. ${groupMismatch.q1Label} has ${groupMismatch.firstTotal}m, but ${groupMismatch.q2Label} has ${groupMismatch.secondTotal}m.`);
+        setActiveSectionIdx(idx);
+        return;
+      }
+
+      // 9. Enforce exact equality between effective question marks and section Total Marks (block both < and >)
       const negativeMarksQ = sec.questions.find(q => (parseFloat(q.marks) || 0) < 0);
       if (negativeMarksQ) {
         message.error(`Question Q${negativeMarksQ.questionNo} in '${secName}' cannot have negative marks`);
@@ -971,9 +994,11 @@ export default function SectionMasterManagement() {
 
       const secTotalMarks = parseFloat(sec.totalMarks) || 0;
       const secEffectiveMarks = getSectionEffectiveMarks(sec);
-      if (secEffectiveMarks > secTotalMarks + 0.01) {
+      if (Math.abs(secEffectiveMarks - secTotalMarks) > 0.01) {
         message.error(
-          `In '${secName}', effective question marks (${secEffectiveMarks}) exceed section Total Marks (${secTotalMarks}). Adjust question marks or optional groups.`
+          secEffectiveMarks > secTotalMarks + 0.01
+            ? `In '${secName}', effective question marks (${secEffectiveMarks}) exceed section Total Marks (${secTotalMarks}). Both must be equal.`
+            : `In '${secName}', effective question marks (${secEffectiveMarks}) are less than section Total Marks (${secTotalMarks}). Both must be equal.`
         );
         setActiveSectionIdx(idx);
         return;
@@ -1422,25 +1447,51 @@ export default function SectionMasterManagement() {
               </button>
             </div>
 
-            {/* Inline Section Marks Overflow / Matching Batch Banner */}
+            {/* Inline Section Validation / Matching Batch Banner */}
             {(() => {
-              const overflowIdx = newBatchSections.findIndex(sec => getSectionEffectiveMarks(sec) > (parseFloat(sec.totalMarks) || 0) + 0.01);
-              if (overflowIdx !== -1) {
-                const overflowSec = newBatchSections[overflowIdx];
-                const qSum = getSectionEffectiveMarks(overflowSec);
-                const secMax = parseFloat(overflowSec.totalMarks) || 0;
+              const groupMismatchIdx = newBatchSections.findIndex(sec => Boolean(getSectionGroupMismatch(sec)));
+              if (groupMismatchIdx !== -1) {
+                const gmSec = newBatchSections[groupMismatchIdx];
+                const gm = getSectionGroupMismatch(gmSec);
                 return (
                   <div className="px-6 py-2 bg-rose-50 border-b border-rose-200 flex items-center justify-between gap-3 text-xs font-semibold text-rose-800 shrink-0">
                     <div className="flex items-center gap-2">
                       <AlertCircle size={15} className="text-rose-500 shrink-0" />
                       <span>
-                        In <strong>{overflowSec.name || `Section ${overflowIdx + 1}`}</strong>, effective question marks (<strong>{qSum}</strong>) exceed section Total Marks (<strong>{secMax}</strong>). Adjust question marks to continue.
+                        In <strong>{gmSec.name || `Section ${groupMismatchIdx + 1}`}</strong>, Group <strong>{gm.code}</strong> requires identical marks ({gm.q1Label} is {gm.firstTotal}m, but {gm.q2Label} is {gm.secondTotal}m).
                       </span>
                     </div>
-                    {activeSectionIdx !== overflowIdx && (
+                    {activeSectionIdx !== groupMismatchIdx && (
                       <button
                         type="button"
-                        onClick={() => setActiveSectionIdx(overflowIdx)}
+                        onClick={() => setActiveSectionIdx(groupMismatchIdx)}
+                        className="px-2.5 py-1 bg-white hover:bg-rose-100 text-rose-700 border border-rose-300 rounded-lg text-[11px] font-bold transition-all cursor-pointer shrink-0"
+                      >
+                        View Section
+                      </button>
+                    )}
+                  </div>
+                );
+              }
+
+              const mismatchIdx = newBatchSections.findIndex(sec => (sec.questions?.length || 0) > 0 && Math.abs(getSectionEffectiveMarks(sec) - (parseFloat(sec.totalMarks) || 0)) > 0.01);
+              if (mismatchIdx !== -1) {
+                const mismatchSec = newBatchSections[mismatchIdx];
+                const qSum = getSectionEffectiveMarks(mismatchSec);
+                const secMax = parseFloat(mismatchSec.totalMarks) || 0;
+                const isOver = qSum > secMax + 0.01;
+                return (
+                  <div className="px-6 py-2 bg-rose-50 border-b border-rose-200 flex items-center justify-between gap-3 text-xs font-semibold text-rose-800 shrink-0">
+                    <div className="flex items-center gap-2">
+                      <AlertCircle size={15} className="text-rose-500 shrink-0" />
+                      <span>
+                        In <strong>{mismatchSec.name || `Section ${mismatchIdx + 1}`}</strong>, effective question marks (<strong>{qSum}m</strong>) {isOver ? 'exceed' : 'are less than'} section Total Marks (<strong>{secMax}m</strong>). Both must be equal.
+                      </span>
+                    </div>
+                    {activeSectionIdx !== mismatchIdx && (
+                      <button
+                        type="button"
+                        onClick={() => setActiveSectionIdx(mismatchIdx)}
                         className="px-2.5 py-1 bg-white hover:bg-rose-100 text-rose-700 border border-rose-300 rounded-lg text-[11px] font-bold transition-all cursor-pointer shrink-0"
                       >
                         View Section
@@ -1618,14 +1669,14 @@ export default function SectionMasterManagement() {
                             const activeSec = newBatchSections[activeSectionIdx];
                             const qSum = getSectionEffectiveMarks(activeSec);
                             const secMax = parseFloat(activeSec?.totalMarks) || 0;
-                            const isOverflow = qSum > secMax + 0.01;
                             const isExact = Math.abs(qSum - secMax) <= 0.01;
-                            const hasGroupedOrOpt = (activeSec?.questions || []).some(q => Boolean(q.isOptional || (q.optionalGroupCode && q.optionalGroupCode.trim())));
+                            const isMismatch = (activeSec?.questions?.length || 0) > 0 && !isExact;
+                            const hasGroupedOrOpt = (activeSec?.questions || []).some(q => Boolean(q.isOptional || (q.optionalGroupCode && q.optionalGroupCode.trim()))) || ((parseInt(activeSec?.maxQuestionsToAttempt, 10) || 0) > 0 && (parseInt(activeSec?.maxQuestionsToAttempt, 10) || 0) < (activeSec?.questions?.length || 0));
                             return (
                               <span
-                                title={hasGroupedOrOpt ? 'Optional groups are counted once per group; standalone optional questions count up to Max Attempt' : 'Sum of all question marks in this section'}
+                                title={hasGroupedOrOpt ? 'Optional groups count once per group; attempt-limited sections count Max Attempt slots' : 'Sum of all question marks in this section'}
                                 className={`px-2 py-0.5 rounded-md text-[11px] font-bold border ${
-                                  isOverflow
+                                  isMismatch
                                     ? 'bg-rose-50 text-rose-700 border-rose-300'
                                     : isExact
                                       ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
@@ -1911,14 +1962,21 @@ export default function SectionMasterManagement() {
                   Cancel
                 </button>
                 {(() => {
-                  const overflowSec = newBatchSections.find(sec => getSectionEffectiveMarks(sec) > (parseFloat(sec.totalMarks) || 0) + 0.01);
-                  const hasSectionMarksOverflow = Boolean(overflowSec);
+                  const groupMismatchSec = newBatchSections.find(sec => Boolean(getSectionGroupMismatch(sec)));
+                  const marksMismatchSec = newBatchSections.find(sec => (sec.questions?.length || 0) > 0 && Math.abs(getSectionEffectiveMarks(sec) - (parseFloat(sec.totalMarks) || 0)) > 0.01);
+                  const hasValidationError = Boolean(groupMismatchSec || marksMismatchSec);
                   return (
                     <button
                       type="button"
                       onClick={handleSaveNewBatch}
-                      disabled={newBatchSaving || newBatchSections.length === 0 || hasSectionMarksOverflow}
-                      title={hasSectionMarksOverflow ? `In '${overflowSec.name || 'section'}', effective question marks (${getSectionEffectiveMarks(overflowSec)}) exceed section Total Marks (${overflowSec.totalMarks})` : ''}
+                      disabled={newBatchSaving || newBatchSections.length === 0 || hasValidationError}
+                      title={
+                        groupMismatchSec
+                          ? `Questions in Optional Group '${getSectionGroupMismatch(groupMismatchSec).code}' in '${groupMismatchSec.name || 'section'}' must have identical marks`
+                          : marksMismatchSec
+                            ? `In '${marksMismatchSec.name || 'section'}', effective question marks (${getSectionEffectiveMarks(marksMismatchSec)}) must equal section Total Marks (${marksMismatchSec.totalMarks})`
+                            : ''
+                      }
                       className="flex items-center gap-2 px-5 py-2 bg-teal-700 text-white rounded-lg text-sm font-bold hover:bg-teal-800 disabled:opacity-50 disabled:cursor-not-allowed transition-all cursor-pointer shadow-xs"
                     >
                       {newBatchSaving ? (

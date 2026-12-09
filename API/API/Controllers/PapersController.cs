@@ -338,26 +338,32 @@ namespace API.Controllers
                     .ToListAsync();
 
                 var paperIdsOnPage = rawItems.Select(r => r.paperId).ToList();
-                var examinersList = await _context.PaperExaminers
-                    .Where(pe => pe.ProjectPaper != null && paperIdsOnPage.Contains(pe.ProjectPaper.PaperId) && (projectId <= 0 || pe.ProjectPaper.ProjectId == projectId) && pe.IsActive)
-                    .Select(pe => new
-                    {
-                        paperId = pe.ProjectPaper.PaperId,
-                        id = pe.ExaminerId,
-                        name = pe.Examiner != null ? pe.Examiner.Name : ("Examiner #" + pe.ExaminerId),
-                        email = pe.Examiner != null ? pe.Examiner.Email : ""
-                    })
-                    .ToListAsync();
+                
+                // Only fetch examiners if there are papers on this page
+                var examinersGrouped = new Dictionary<int, List<object>>();
+                if (paperIdsOnPage.Count > 0)
+                {
+                    var examinersList = await _context.PaperExaminers
+                        .Where(pe => pe.ProjectPaper != null && paperIdsOnPage.Contains(pe.ProjectPaper.PaperId) && (projectId <= 0 || pe.ProjectPaper.ProjectId == projectId) && pe.IsActive)
+                        .Select(pe => new
+                        {
+                            paperId = pe.ProjectPaper.PaperId,
+                            id = pe.ExaminerId,
+                            name = pe.Examiner != null ? pe.Examiner.Name : ("Examiner #" + pe.ExaminerId),
+                            email = pe.Examiner != null ? pe.Examiner.Email : ""
+                        })
+                        .ToListAsync();
 
-                var examinersGrouped = examinersList
-                    .GroupBy(e => e.paperId)
-                    .ToDictionary(
-                        g => g.Key, 
-                        g => g.GroupBy(e => e.id)
-                              .Select(eg => eg.First())
-                              .Select(e => (object)new { id = e.id, name = e.name, email = e.email })
-                              .ToList()
-                    );
+                    examinersGrouped = examinersList
+                        .GroupBy(e => e.paperId)
+                        .ToDictionary(
+                            g => g.Key, 
+                            g => g.GroupBy(e => e.id)
+                                  .Select(eg => eg.First())
+                                  .Select(e => (object)new { id = e.id, name = e.name, email = e.email })
+                                  .ToList()
+                        );
+                }
 
                 var items = rawItems.Select(p =>
                 {
