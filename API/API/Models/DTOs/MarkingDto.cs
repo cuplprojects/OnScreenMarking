@@ -17,6 +17,12 @@ namespace API.Models.DTOs
         public DateTime StartedAt { get; set; }
         public DateTime? SubmittedAt { get; set; }
         public int? TimePerCopyMinutes { get; set; }
+        public int ActiveSecondsSpent { get; set; }
+    }
+
+    public class ActiveTimeHeartbeatRequest
+    {
+        public int ElapsedSeconds { get; set; }
     }
 
     public class SubmitMarkingRequest
@@ -31,7 +37,8 @@ namespace API.Models.DTOs
     public class DraftMarksRequest
     {
         public int ExaminerId { get; set; }
-        public JsonElement DraftData { get; set; }
+        public JsonElement? DraftData { get; set; }
+        public JsonElement? AnnotationsData { get; set; }
     }
 
     public class QuestionMarkDto
