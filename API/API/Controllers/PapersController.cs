@@ -175,8 +175,7 @@ namespace API.Controllers
                         p.ProjectPapers.Any(pp => 
                             (projectId <= 0 || pp.ProjectId == projectId) &&
                             pp.QuestionPaperPdfUrl != null && pp.QuestionPaperPdfUrl != "" &&
-                            (pp.IsSectionConfigured || (pp.BatchId.HasValue && pp.BatchId.Value > 0)) &&
-                            pp.CatchNo != null && pp.CatchNo != ""
+                            (pp.IsSectionConfigured || (pp.BatchId.HasValue && pp.BatchId.Value > 0))
                         ) &&
                         _context.PaperExaminers.Any(pe => 
                             pe.ProjectPaper != null && 
@@ -1031,9 +1030,80 @@ namespace API.Controllers
                     explicitMasterSections = await _context.SectionMasters
                         .Where(m => request.MasterSectionIds.Contains(m.Id))
                         .ToListAsync();
+
+                    if (request.ImportSections && !explicitMasterSections.Any())
+                    {
+                        return BadRequest(new { success = false, message = "Selected master sections not found." });
+                    }
                 }
 
-                foreach (var paperId in request.SourcePaperIds.Distinct())
+                var distinctPaperIds = request.SourcePaperIds.Distinct().ToList();
+
+                // Pre-validate batch total-question / max-marks parity & guard rules before mutating any paper records
+                if (request.ImportSections)
+                {
+                    var papersMap = await _context.Papers
+                        .Where(p => distinctPaperIds.Contains(p.PaperId))
+                        .ToDictionaryAsync(p => p.PaperId);
+
+                    var existingTargetPpMap = await _context.ProjectPapers
+                        .Where(pp => pp.ProjectId == request.TargetProjectId && distinctPaperIds.Contains(pp.PaperId))
+                        .ToDictionaryAsync(pp => pp.PaperId);
+
+                    foreach (var paperId in distinctPaperIds)
+                    {
+                        if (!papersMap.TryGetValue(paperId, out var paper)) continue;
+
+                        ProjectPaper? previewSourcePp = null;
+                        if (request.SourceProjectId.HasValue && request.SourceProjectId.Value > 0)
+                        {
+                            previewSourcePp = await _context.ProjectPapers
+                                .FirstOrDefaultAsync(pp => pp.PaperId == paperId && pp.ProjectId == request.SourceProjectId.Value);
+                        }
+                        if (previewSourcePp == null)
+                        {
+                            previewSourcePp = await _context.ProjectPapers
+                                .Where(pp => pp.PaperId == paperId)
+                                .OrderByDescending(pp => pp.UpdatedAt)
+                                .FirstOrDefaultAsync();
+                        }
+
+                        bool usesSourceBatch = previewSourcePp != null && previewSourcePp.BatchId.HasValue && previewSourcePp.BatchId.Value > 0;
+                        bool usesExplicitBatch = !usesSourceBatch && request.MasterSectionIds != null && request.MasterSectionIds.Any();
+
+                        if (usesSourceBatch || usesExplicitBatch)
+                        {
+                            var (batchErr, resolvedBatchId) = await ValidatePaperBatchMatchAsync(
+                                paper.TotalQuestions,
+                                paper.MaxMarks,
+                                usesExplicitBatch ? request.MasterSectionIds : null,
+                                usesSourceBatch ? previewSourcePp!.BatchId : null);
+
+                            if (!string.IsNullOrEmpty(batchErr))
+                            {
+                                return BadRequest(new
+                                {
+                                    success = false,
+                                    message = $"Paper '{paper.PaperCode}': {batchErr}"
+                                });
+                            }
+
+                            if (existingTargetPpMap.TryGetValue(paperId, out var existingTargetPp) &&
+                                resolvedBatchId.HasValue &&
+                                existingTargetPp.BatchId != resolvedBatchId.Value)
+                            {
+                                var (guardAllowed, guardError) = await _sectionBatchGuardService
+                                    .ValidateAndCleanupDraftMarkingsAsync(new[] { existingTargetPp.Id });
+                                if (!guardAllowed)
+                                {
+                                    return BadRequest(new { success = false, message = guardError });
+                                }
+                            }
+                        }
+                    }
+                }
+
+                foreach (var paperId in distinctPaperIds)
                 {
                     var paper = await _context.Papers.FindAsync(paperId);
                     if (paper == null) continue;

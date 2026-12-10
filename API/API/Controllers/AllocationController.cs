@@ -216,17 +216,21 @@ namespace API.Controllers
                 // Verify script exists
                 var script = await _context.Scripts
                     .Include(s => s.ProjectPaper)
+                        .ThenInclude(pp => pp.Paper)
+                    .Include(s => s.ProjectPaper)
+                        .ThenInclude(pp => pp.Project)
                     .FirstOrDefaultAsync(s => s.Id == allocationDto.ScriptId);
                 if (script == null)
                     return BadRequest(new { success = false, message = "Script not found" });
 
-                if (string.IsNullOrEmpty(script.ProjectPaper?.QuestionPaperPdfUrl))
-                    return BadRequest(new { success = false, message = "Cannot allocate script because the Question Paper PDF is not uploaded for this paper." });
+                var readinessError = await GetProjectPaperReadinessErrorAsync(script.ProjectPaper);
+                if (readinessError != null)
+                    return BadRequest(new { success = false, message = readinessError });
 
                 // Verify examiner exists
                 var examiner = await _context.Users.FindAsync(allocationDto.ExaminerId);
-                if (examiner == null)
-                    return BadRequest(new { success = false, message = "Examiner not found" });
+                if (examiner == null || !examiner.IsActive)
+                    return BadRequest(new { success = false, message = "Examiner not found or inactive" });
 
                 // Check if active allocation already exists for this script
                 var existingAllocation = await _context.Allocations
@@ -235,12 +239,23 @@ namespace API.Controllers
                 if (existingAllocation != null)
                     return BadRequest(new { success = false, message = "Script already allocated" });
 
+                var policy = await GetUniversityAllocationPolicyAsync(script.ProjectPaper);
+                if (policy.isDailyMode && policy.dailyLimit > 0)
+                {
+                    int currentActive = await GetActiveUnsubmittedAllocationCountAsync(allocationDto.ExaminerId);
+                    if (currentActive + 1 > policy.dailyLimit)
+                    {
+                        return BadRequest(new { success = false, message = $"Cannot allocate script: Examiner has reached the daily allocation limit ({policy.dailyLimit})." });
+                    }
+                }
+
                 var allocation = new Allocation
                 {
                     ScriptId = allocationDto.ScriptId,
                     ExaminerId = allocationDto.ExaminerId,
                     ProjectId = script.ProjectId ?? script.ProjectPaper?.ProjectId,
                     AllocatedAt = DateTime.UtcNow,
+                    Deadline = policy.deadline,
                     Status = AllocationStatus.allocated,
                     AssignmentStatus = true
                 };
@@ -602,6 +617,7 @@ namespace API.Controllers
 
                 var projectPaperQuery = _context.ProjectPapers
                     .Include(pp => pp.Project)
+                    .Include(pp => pp.Paper)
                     .Where(pp => pp.PaperId == request.PaperId);
 
                 if (request.ProjectId.HasValue && request.ProjectId.Value > 0)
@@ -610,11 +626,28 @@ namespace API.Controllers
                 }
 
                 var projectPaper = await projectPaperQuery.FirstOrDefaultAsync();
-                if (projectPaper == null || string.IsNullOrEmpty(projectPaper.QuestionPaperPdfUrl))
-                    return BadRequest(new { success = false, message = "Cannot allocate scripts because the Question Paper PDF is not uploaded for this paper." });
+                var readinessError = await GetProjectPaperReadinessErrorAsync(projectPaper);
+                if (readinessError != null)
+                    return BadRequest(new { success = false, message = readinessError });
 
-                if (projectPaper.Project != null && !projectPaper.Project.IsActive)
-                    return BadRequest(new { success = false, message = "Cannot allocate scripts for an inactive project. Please activate the project first." });
+                var policy = await GetUniversityAllocationPolicyAsync(projectPaper);
+                if (policy.isDailyMode && policy.dailyLimit > 0)
+                {
+                    foreach (var allocItem in request.Allocations.Where(a => a.Count > 0))
+                    {
+                        int activeCount = await GetActiveUnsubmittedAllocationCountAsync(allocItem.ExaminerId);
+                        if (activeCount + allocItem.Count > policy.dailyLimit)
+                        {
+                            var exUser = await _context.Users.FindAsync(allocItem.ExaminerId);
+                            string exName = exUser?.Name ?? $"Examiner #{allocItem.ExaminerId}";
+                            return BadRequest(new
+                            {
+                                success = false,
+                                message = $"Cannot allocate {allocItem.Count} scripts to {exName}: total active allocations ({activeCount + allocItem.Count}) would exceed the daily limit ({policy.dailyLimit})."
+                            });
+                        }
+                    }
+                }
 
                 // Get pending scripts for this paper within project scope (M9.2)
                 var pendingScriptsQuery = _context.Scripts
@@ -682,6 +715,7 @@ namespace API.Controllers
                                 ExaminerId = alloc.ExaminerId,
                                 ProjectId = script.ProjectId ?? script.ProjectPaper?.ProjectId,
                                 AllocatedAt = DateTime.UtcNow,
+                                Deadline = policy.deadline,
                                 Status = AllocationStatus.allocated,
                                 AssignmentStatus = true
                             };
@@ -878,6 +912,7 @@ namespace API.Controllers
 
                 var projectPapers = await _context.ProjectPapers
                     .Include(pp => pp.Paper)
+                    .Include(pp => pp.Project)
                     .Where(pp => pp.ProjectId == projectId && pp.IsActive)
                     .ToListAsync();
 
@@ -886,26 +921,30 @@ namespace API.Controllers
                     return BadRequest(new { success = false, message = "No active papers found for this project." });
                 }
 
-                // Check if ALL papers of this project have been assigned an examiner in PaperExaminers
-                var projectPaperIds = projectPapers.Select(pp => pp.Id).ToList();
-                var assignedPaperIds = await _context.PaperExaminers
-                    .Where(pe => projectPaperIds.Contains(pe.ProjectPaperId) && pe.IsActive && pe.Examiner != null && pe.Examiner.IsActive)
-                    .Select(pe => pe.ProjectPaperId)
-                    .Distinct()
-                    .ToListAsync();
-
-                var missingPapers = projectPapers.Where(pp => !assignedPaperIds.Contains(pp.Id)).ToList();
-                if (missingPapers.Any())
+                // Validate full readiness (QP PDF uploaded, sections configured, examiners assigned) on ALL papers in project
+                var unreadyDetails = new List<string>();
+                foreach (var pp in projectPapers)
                 {
-                    var missingPaperNames = missingPapers.Select(pp => pp.Paper?.PaperName ?? pp.Paper?.PaperCode ?? $"Paper #{pp.PaperId}").ToList();
+                    var err = await GetProjectPaperReadinessErrorAsync(pp);
+                    if (err != null)
+                    {
+                        string pLabel = pp.Paper?.PaperName ?? pp.Paper?.PaperCode ?? $"Paper #{pp.PaperId}";
+                        unreadyDetails.Add($"{pLabel}: {err}");
+                    }
+                }
+
+                if (unreadyDetails.Any())
+                {
                     return BadRequest(new
                     {
                         success = false,
-                        message = $"Cannot allocate: All papers of this project must be assigned an examiner in PaperExaminers first. Missing examiners for {missingPapers.Count} paper(s): {string.Join(", ", missingPaperNames)}.",
-                        unassignedPapers = missingPaperNames
+                        message = $"Cannot allocate: All papers in this project must have Question Paper PDF uploaded, Sections configured, and Examiners assigned. Incomplete: {string.Join(" | ", unreadyDetails)}",
+                        unassignedPapers = unreadyDetails
                     });
                 }
 
+                var projectPolicy = await GetUniversityAllocationPolicyAsync(projectPapers.First(), project.UniversityId);
+                DateTime effectiveDeadline = projectPolicy.deadline ?? DateTime.UtcNow.AddDays(7);
                 int totalAllocated = 0;
 
                 foreach (var pp in projectPapers)
@@ -927,22 +966,98 @@ namespace API.Controllers
 
                     if (!pendingScripts.Any()) continue;
 
-                    int scriptCount = pendingScripts.Count;
-                    int baseShare = scriptCount / examiners.Count;
-                    int remainder = scriptCount % examiners.Count;
-
-                    int scriptIndex = 0;
-                    for (int i = 0; i < examiners.Count; i++)
+                    if (projectPolicy.isDailyMode && projectPolicy.dailyLimit > 0)
                     {
-                        int share = baseShare + (i < remainder ? 1 : 0);
-                        if (share == 0) continue;
-
-                        var examinerId = examiners[i];
-                        for (int j = 0; j < share; j++)
+                        // Enforce university daily limit across examiners using round-robin within capacity
+                        var capacities = new Dictionary<int, int>();
+                        foreach (var exId in examiners)
                         {
-                            if (scriptIndex >= pendingScripts.Count) break;
+                            int activeCount = await GetActiveUnsubmittedAllocationCountAsync(exId);
+                            capacities[exId] = Math.Max(0, projectPolicy.dailyLimit - activeCount);
+                        }
 
-                            var script = pendingScripts[scriptIndex++];
+                        var eligibleExaminers = examiners
+                            .Where(id => capacities[id] > 0)
+                            .OrderByDescending(id => capacities[id])
+                            .ToList();
+
+                        int scriptIdx = 0;
+                        int exTurn = 0;
+                        while (scriptIdx < pendingScripts.Count && eligibleExaminers.Any())
+                        {
+                            int exId = eligibleExaminers[exTurn % eligibleExaminers.Count];
+                            if (capacities[exId] <= 0)
+                            {
+                                eligibleExaminers.Remove(exId);
+                                continue;
+                            }
+
+                            var script = pendingScripts[scriptIdx++];
+                            capacities[exId]--;
+
+                            var allocation = new Allocation
+                            {
+                                ScriptId = script.Id,
+                                ExaminerId = exId,
+                                ProjectId = script.ProjectId ?? pp.ProjectId,
+                                AllocatedAt = DateTime.UtcNow,
+                                Deadline = effectiveDeadline,
+                                Status = AllocationStatus.allocated,
+                                AssignmentStatus = true
+                            };
+
+                            _context.Allocations.Add(allocation);
+                            script.Status = ScriptStatus.allocated;
+                            script.UpdatedAt = DateTime.UtcNow;
+                            _context.Scripts.Update(script);
+                            totalAllocated++;
+                            exTurn++;
+                        }
+                    }
+                    else
+                    {
+                        int scriptCount = pendingScripts.Count;
+                        int baseShare = scriptCount / examiners.Count;
+                        int remainder = scriptCount % examiners.Count;
+
+                        int scriptIndex = 0;
+                        for (int i = 0; i < examiners.Count; i++)
+                        {
+                            int share = baseShare + (i < remainder ? 1 : 0);
+                            if (share == 0) continue;
+
+                            var examinerId = examiners[i];
+                            for (int j = 0; j < share; j++)
+                            {
+                                if (scriptIndex >= pendingScripts.Count) break;
+
+                                var script = pendingScripts[scriptIndex++];
+
+                                var allocation = new Allocation
+                                {
+                                    ScriptId = script.Id,
+                                    ExaminerId = examinerId,
+                                    ProjectId = script.ProjectId ?? script.ProjectPaper?.ProjectId,
+                                    AllocatedAt = DateTime.UtcNow,
+                                    Deadline = effectiveDeadline,
+                                    Status = AllocationStatus.allocated,
+                                    AssignmentStatus = true
+                                };
+
+                                _context.Allocations.Add(allocation);
+                                script.Status = ScriptStatus.allocated;
+                                script.UpdatedAt = DateTime.UtcNow;
+                                _context.Scripts.Update(script);
+                                totalAllocated++;
+                            }
+                        }
+
+                        // Leftover fail-safe: distribute any remaining odd scripts round-robin
+                        while (scriptIndex < pendingScripts.Count)
+                        {
+                            var script = pendingScripts[scriptIndex];
+                            var examinerId = examiners[scriptIndex % examiners.Count];
+                            scriptIndex++;
 
                             var allocation = new Allocation
                             {
@@ -950,40 +1065,17 @@ namespace API.Controllers
                                 ExaminerId = examinerId,
                                 ProjectId = script.ProjectId ?? script.ProjectPaper?.ProjectId,
                                 AllocatedAt = DateTime.UtcNow,
-                                Deadline = DateTime.UtcNow.AddDays(7),
+                                Deadline = effectiveDeadline,
                                 Status = AllocationStatus.allocated,
                                 AssignmentStatus = true
                             };
 
                             _context.Allocations.Add(allocation);
                             script.Status = ScriptStatus.allocated;
+                            script.UpdatedAt = DateTime.UtcNow;
                             _context.Scripts.Update(script);
                             totalAllocated++;
                         }
-                    }
-
-                    // Leftover fail-safe: distribute any remaining odd scripts round-robin
-                    while (scriptIndex < pendingScripts.Count)
-                    {
-                        var script = pendingScripts[scriptIndex];
-                        var examinerId = examiners[scriptIndex % examiners.Count];
-                        scriptIndex++;
-
-                        var allocation = new Allocation
-                        {
-                            ScriptId = script.Id,
-                            ExaminerId = examinerId,
-                            ProjectId = script.ProjectId ?? script.ProjectPaper?.ProjectId,
-                            AllocatedAt = DateTime.UtcNow,
-                            Deadline = DateTime.UtcNow.AddDays(7),
-                            Status = AllocationStatus.allocated,
-                            AssignmentStatus = true
-                        };
-
-                        _context.Allocations.Add(allocation);
-                        script.Status = ScriptStatus.allocated;
-                        _context.Scripts.Update(script);
-                        totalAllocated++;
                     }
                 }
 
@@ -1479,6 +1571,35 @@ namespace API.Controllers
                 {
                     int numToAdd = request.TargetCount - currentCount;
 
+                    var targetPpQuery = _context.ProjectPapers
+                        .Include(pp => pp.Project)
+                        .Include(pp => pp.Paper)
+                        .AsQueryable();
+
+                    if (request.ProjectPaperId.HasValue && request.ProjectPaperId.Value > 0)
+                        targetPpQuery = targetPpQuery.Where(pp => pp.Id == request.ProjectPaperId.Value);
+                    else
+                    {
+                        targetPpQuery = targetPpQuery.Where(pp => pp.PaperId == request.PaperId);
+                        if (request.ProjectId.HasValue && request.ProjectId.Value > 0)
+                            targetPpQuery = targetPpQuery.Where(pp => pp.ProjectId == request.ProjectId.Value);
+                    }
+
+                    var targetProjectPaper = await targetPpQuery.FirstOrDefaultAsync();
+                    var readinessError = await GetProjectPaperReadinessErrorAsync(targetProjectPaper);
+                    if (readinessError != null)
+                        return BadRequest(new { success = false, message = readinessError });
+
+                    var policy = await GetUniversityAllocationPolicyAsync(targetProjectPaper);
+                    if (policy.isDailyMode && policy.dailyLimit > 0)
+                    {
+                        int activeCount = await GetActiveUnsubmittedAllocationCountAsync(request.ExaminerId);
+                        if (activeCount + numToAdd > policy.dailyLimit)
+                        {
+                            return BadRequest(new { success = false, message = $"Cannot allocate {numToAdd} more scripts: total active allocations ({activeCount + numToAdd}) would exceed the daily limit ({policy.dailyLimit})." });
+                        }
+                    }
+
                     var pendingScriptsQuery = _context.Scripts
                         .Include(s => s.ProjectPaper)
                         .Include(s => s.Allocations)
@@ -1518,6 +1639,7 @@ namespace API.Controllers
                             ExaminerId = request.ExaminerId,
                             ProjectId = request.ProjectId ?? script.ProjectId ?? script.ProjectPaper?.ProjectId,
                             AllocatedAt = DateTime.UtcNow,
+                            Deadline = policy.deadline,
                             Status = AllocationStatus.allocated,
                             AssignmentStatus = true
                         });
@@ -1637,6 +1759,95 @@ namespace API.Controllers
             {
                 return StatusCode(500, new { success = false, message = "An unexpected error occurred while processing your request." });
             }
+        }
+
+        private async Task<string?> GetProjectPaperReadinessErrorAsync(ProjectPaper? pp)
+        {
+            if (pp == null)
+                return "Paper configuration not found for this project.";
+
+            if (pp.Project != null && !pp.Project.IsActive)
+                return "Cannot allocate scripts for an inactive project. Please activate the project first.";
+
+            var missing = new List<string>();
+            if (string.IsNullOrWhiteSpace(pp.QuestionPaperPdfUrl))
+                missing.Add("question paper PDF is not uploaded");
+
+            bool hasSectionConfigured = pp.IsSectionConfigured && (
+                (pp.BatchId.HasValue && pp.BatchId.Value > 0) ||
+                await _context.Sections.AnyAsync(s => s.PaperId == pp.PaperId));
+            if (!hasSectionConfigured)
+                missing.Add("sections are not configured");
+
+            bool hasExaminerAssigned = pp.IsExaminerAssigned ||
+                await _context.PaperExaminers.AnyAsync(pe => pe.ProjectPaperId == pp.Id && pe.IsActive && pe.Examiner != null && pe.Examiner.IsActive);
+            if (!hasExaminerAssigned)
+                missing.Add("examiners are not assigned");
+
+            if (missing.Any())
+                return $"Cannot allocate scripts because {string.Join(", ", missing)}.";
+
+            return null;
+        }
+
+        private async Task<(AssignmentType? assignType, bool isDailyMode, int dailyLimit, DateTime? deadline)> GetUniversityAllocationPolicyAsync(ProjectPaper? pp, int? fallbackUniversityId = null)
+        {
+            int? universityId = pp?.Paper?.UniversityId ?? pp?.Project?.UniversityId ?? fallbackUniversityId;
+
+            AssignmentType? assignType = null;
+            if (universityId.HasValue)
+            {
+                assignType = await _context.AssignmentTypes
+                    .Where(at => at.UniversityId == universityId.Value)
+                    .OrderByDescending(at => at.UpdatedAt)
+                    .FirstOrDefaultAsync();
+            }
+
+            if (assignType == null)
+            {
+                assignType = await _context.AssignmentTypes
+                    .Where(at => at.UniversityId == null)
+                    .OrderByDescending(at => at.UpdatedAt)
+                    .FirstOrDefaultAsync();
+            }
+
+            if (assignType == null)
+                return (null, false, 0, null);
+
+            bool isDaily = !string.IsNullOrWhiteSpace(assignType.Type) &&
+                assignType.Type.Contains("Daily", StringComparison.OrdinalIgnoreCase);
+            bool isEqual = !string.IsNullOrWhiteSpace(assignType.Type) &&
+                assignType.Type.Contains("Equal", StringComparison.OrdinalIgnoreCase);
+
+            int dailyLimit = isDaily ? assignType.DailyLimit : 0;
+            DateTime? deadline = null;
+
+            if (isDaily)
+            {
+                int reassignmentHours = (assignType.ReassignmentHours.HasValue && assignType.ReassignmentHours.Value > 0)
+                    ? assignType.ReassignmentHours.Value
+                    : 24;
+                deadline = DateTime.UtcNow.AddHours(reassignmentHours);
+            }
+            else if (isEqual)
+            {
+                deadline = assignType.CompletionDate.HasValue
+                    ? (assignType.CompletionDate.Value.TimeOfDay == TimeSpan.Zero
+                        ? assignType.CompletionDate.Value.Date.AddDays(1).AddTicks(-1)
+                        : assignType.CompletionDate.Value)
+                    : DateTime.UtcNow.AddDays(7);
+            }
+
+            return (assignType, isDaily, dailyLimit, deadline);
+        }
+
+        private async Task<int> GetActiveUnsubmittedAllocationCountAsync(int examinerId)
+        {
+            return await _context.Allocations
+                .Where(a => a.ExaminerId == examinerId &&
+                            a.AssignmentStatus &&
+                            !_context.Markings.Any(m => m.AllocationId == a.AllocationId && m.Status == MarkingStatus.submitted))
+                .CountAsync();
         }
     }
 
