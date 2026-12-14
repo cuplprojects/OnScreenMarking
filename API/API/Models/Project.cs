@@ -17,6 +17,7 @@ namespace API.Models
         public int UniversityId { get; set; }
         public University University { get; set; }
         public bool IsActive { get; set; } = true;
+        public bool AutoAllocationEnabled { get; set; } = false;
         public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
         public ICollection<ProjectPaper> ProjectPapers { get; set; } = new List<ProjectPaper>();
         public ICollection<Script> Scripts { get; set; } = new List<Script>();

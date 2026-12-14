@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
 using API.Data;
@@ -87,16 +88,26 @@ namespace API.Services
                         .SetProperty(s => s.Percentage, 0m)
                         .SetProperty(s => s.UpdatedAt, DateTime.UtcNow));
 
-                // Clear cached draft marks in Redis/distributed cache for each deleted draft marking
+                // Clear cached draft marks & draft annotations for each deleted draft marking
                 foreach (var dm in draftMarkings)
                 {
                     try
                     {
                         await _cache.RemoveAsync($"draft_marks_{dm.ScriptId}_{dm.ExaminerId}");
+                        await _cache.RemoveAsync($"draft_annotations_{dm.ScriptId}_{dm.ExaminerId}");
+                        var annoDraftPath = Path.Combine(
+                            Directory.GetCurrentDirectory(),
+                            "Uploads",
+                            "DraftAnnotations",
+                            $"{dm.ScriptId}_{dm.ExaminerId}.json");
+                        if (File.Exists(annoDraftPath))
+                        {
+                            File.Delete(annoDraftPath);
+                        }
                     }
                     catch
                     {
-                        // Ignore cache errors so DB cleanup always succeeds
+                        // Ignore cache/file cleanup errors so DB cleanup always succeeds
                     }
                 }
             }

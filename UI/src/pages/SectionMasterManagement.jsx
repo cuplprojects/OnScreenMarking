@@ -185,15 +185,28 @@ export default function SectionMasterManagement() {
         return false;
       }
 
-      // 4. Max questions to attempt & total questions count
-      const cTotalQ = cSec.questions?.length || (cEnd >= cStart ? cEnd - cStart + 1 : 1);
-      const eTotalQ = eSec.questions?.length || (eEnd >= eStart ? eEnd - eStart + 1 : 1);
+      // 4. Max questions to attempt & distinct question count
+      const getDistinctQuestionCount = (sec, sStart, sEnd) => {
+        const qs = sec?.questions;
+        if (Array.isArray(qs) && qs.length > 0) {
+          const distinctNos = new Set(
+            qs.map(q => String(q.questionNo ?? '').trim().toUpperCase()).filter(Boolean)
+          );
+          return distinctNos.size || qs.length;
+        }
+        return parseInt(sec?.totalQuestions, 10) || (sEnd >= sStart ? sEnd - sStart + 1 : 1);
+      };
+
+      const cTotalQ = getDistinctQuestionCount(cSec, cStart, cEnd);
+      const eTotalQ = getDistinctQuestionCount(eSec, eStart, eEnd);
       if (cTotalQ !== eTotalQ) {
         return false;
       }
 
-      const cMaxAttempt = parseInt(cSec.maxQuestionsToAttempt, 10) || cTotalQ;
-      const eMaxAttempt = parseInt(eSec.maxQuestionsToAttempt, 10) || eTotalQ;
+      const cMaxAttemptParsed = parseInt(cSec.maxQuestionsToAttempt, 10);
+      const eMaxAttemptParsed = parseInt(eSec.maxQuestionsToAttempt, 10);
+      const cMaxAttempt = cMaxAttemptParsed > 0 ? cMaxAttemptParsed : cTotalQ;
+      const eMaxAttempt = eMaxAttemptParsed > 0 ? eMaxAttemptParsed : eTotalQ;
       if (cMaxAttempt !== eMaxAttempt) {
         return false;
       }
@@ -402,6 +415,21 @@ export default function SectionMasterManagement() {
       if (i !== idx) return sec;
       const updated = { ...sec, [field]: value };
 
+      // When maxQuestionsToAttempt changes, sync standalone isOptional flag on ungrouped questions
+      if (field === 'maxQuestionsToAttempt' && updated.questions && updated.questions.length > 0) {
+        const distinctQCount = new Set(updated.questions.map(q => String(q.questionNo || '').trim().toUpperCase()).filter(Boolean)).size;
+        const maxAtt = parseInt(value, 10) || 0;
+        const shouldAutoOptional = maxAtt > 0 && distinctQCount > 0 && maxAtt < distinctQCount;
+        updated.questions = updated.questions.map(q => {
+          const hasExplicitGroup = Boolean(q.optionalGroupCode && q.optionalGroupCode.trim());
+          if (hasExplicitGroup) return q;
+          return {
+            ...q,
+            isOptional: shouldAutoOptional
+          };
+        });
+      }
+
       // When totalMarks changes, automatically redistribute marks across existing questions!
       if (field === 'totalMarks' && updated.questions && updated.questions.length > 0) {
         const newTotal = parseFloat(value) || 0;
@@ -466,6 +494,9 @@ export default function SectionMasterManagement() {
         }
       }
 
+      const maxAttVal = parseInt(sec.maxQuestionsToAttempt, 10) || 0;
+      const defaultAutoOpt = maxAttVal > 0 && maxAttVal < count;
+
       generated.push({
         id: existing?.id || existing?.questionId || null,
         questionNo: qNoStr,
@@ -473,7 +504,7 @@ export default function SectionMasterManagement() {
         typeId: matchedQt?.questionTypeId || matchedQt?.id || defaultTypeId,
         questionTypeId: matchedQt?.questionTypeId || matchedQt?.id || defaultTypeId,
         type: matchedQt?.questionTypeName || existing?.type || defaultTypeName,
-        isOptional: existing?.isOptional !== undefined ? existing.isOptional : false,
+        isOptional: existing?.optionalGroupCode ? Boolean(existing?.isOptional) : (existing?.isOptional || defaultAutoOpt),
         optionalGroupCode: existing?.optionalGroupCode || '',
         part: existing?.part || '',
       });
@@ -576,6 +607,41 @@ export default function SectionMasterManagement() {
     return str + '_1';
   };
 
+  // Dedicated action to add a sub-part directly (sets source row to 'a' if blank, then adds 'b', 'c', ...)
+  const handleAddPart = (sIdx, qIdx) => {
+    setNewBatchSections(prev => prev.map((sec, i) => {
+      if (i !== sIdx) return sec;
+      const qs = [...(sec.questions || [])];
+      const source = qs[qIdx];
+      if (!source) return sec;
+
+      const hasPart = Boolean(source.part && String(source.part).trim() !== '');
+      let nextPartLabel = 'b';
+      if (!hasPart) {
+        qs[qIdx] = { ...source, part: 'a' };
+      } else {
+        // Find the last part belonging to the same question number so parts stay sequential
+        const targetQNo = String(source.questionNo || '').trim().toUpperCase();
+        const sameQRows = qs.filter(q => String(q.questionNo || '').trim().toUpperCase() === targetQNo);
+        const lastSameQ = sameQRows[sameQRows.length - 1] || source;
+        nextPartLabel = getNextPart(lastSameQ.part || source.part);
+      }
+
+      const newPartRow = {
+        ...qs[qIdx],
+        id: null,
+        questionNo: source.questionNo,
+        part: nextPartLabel,
+      };
+      qs.splice(qIdx + 1, 0, newPartRow);
+
+      return {
+        ...sec,
+        questions: qs,
+      };
+    }));
+  };
+
   // Add a question row after qIdx:
   // If the source question has a part (e.g. Q1 part a), it adds the next part (Q1 part b) of the same question.
   // Otherwise, it adds the next question number (Q2).
@@ -610,12 +676,13 @@ export default function SectionMasterManagement() {
         return m ? parseInt(m[1], 10) : 0;
       }));
       const newEndQ = maxQ >= startQ ? maxQ : Math.max(startQ, startQ + qs.length - 1);
+      const distinctCount = new Set(qs.map(q => String(q.questionNo ?? '').trim().toUpperCase()).filter(Boolean)).size || qs.length;
 
       return { 
         ...sec, 
         questions: qs,
         endQuestion: newEndQ,
-        maxQuestionsToAttempt: Math.min(sec.maxQuestionsToAttempt || qs.length, qs.length)
+        maxQuestionsToAttempt: Math.min(sec.maxQuestionsToAttempt || distinctCount, distinctCount)
       };
     }));
   };
@@ -636,11 +703,12 @@ export default function SectionMasterManagement() {
         return m ? parseInt(m[1], 10) : 0;
       }));
       const newEndQ = maxQ >= startQ ? maxQ : Math.max(startQ, startQ + qs.length - 1);
+      const distinctCount = new Set(qs.map(q => String(q.questionNo ?? '').trim().toUpperCase()).filter(Boolean)).size || qs.length;
       return { 
         ...sec, 
         questions: qs,
         endQuestion: newEndQ,
-        maxQuestionsToAttempt: Math.min(sec.maxQuestionsToAttempt || qs.length, qs.length)
+        maxQuestionsToAttempt: Math.min(sec.maxQuestionsToAttempt || distinctCount, distinctCount)
       };
     }));
   };
@@ -675,18 +743,28 @@ export default function SectionMasterManagement() {
         }
       } else if (field === 'isOptional') {
         const isOpt = Boolean(value);
-        updatedQuestions[qIdx] = {
-          ...updatedQuestions[qIdx],
-          isOptional: isOpt,
-          optionalGroupCode: !isOpt ? '' : (updatedQuestions[qIdx].optionalGroupCode || '')
-        };
+        const targetQNo = String(updatedQuestions[qIdx].questionNo || '').trim().toUpperCase();
+        updatedQuestions.forEach((row, rIdx) => {
+          if (String(row.questionNo || '').trim().toUpperCase() === targetQNo) {
+            updatedQuestions[rIdx] = {
+              ...row,
+              isOptional: isOpt,
+              optionalGroupCode: !isOpt ? '' : (row.optionalGroupCode || '')
+            };
+          }
+        });
       } else if (field === 'optionalGroupCode') {
         const code = value ? value.toUpperCase().trim() : '';
-        updatedQuestions[qIdx] = {
-          ...updatedQuestions[qIdx],
-          optionalGroupCode: code,
-          isOptional: Boolean(code) || updatedQuestions[qIdx].isOptional
-        };
+        const targetQNo = String(updatedQuestions[qIdx].questionNo || '').trim().toUpperCase();
+        updatedQuestions.forEach((row, rIdx) => {
+          if (String(row.questionNo || '').trim().toUpperCase() === targetQNo) {
+            updatedQuestions[rIdx] = {
+              ...row,
+              optionalGroupCode: code,
+              isOptional: Boolean(code) || row.isOptional
+            };
+          }
+        });
       } else {
         updatedQuestions[qIdx] = {
           ...updatedQuestions[qIdx],
@@ -1885,7 +1963,15 @@ export default function SectionMasterManagement() {
                                     <div className="flex items-center justify-center gap-1">
                                       <button
                                         type="button"
-                                        title="Add question after this row"
+                                        title="Add sub-part (a, b, c...) for this question"
+                                        onClick={() => handleAddPart(activeSectionIdx, qIdx)}
+                                        className="px-1.5 h-6 flex items-center justify-center rounded bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 text-[10px] font-bold transition-all cursor-pointer whitespace-nowrap"
+                                      >
+                                        +Part
+                                      </button>
+                                      <button
+                                        type="button"
+                                        title="Add next question after this row"
                                         onClick={() => handleAddQuestion(activeSectionIdx, qIdx)}
                                         className="w-6 h-6 flex items-center justify-center rounded bg-teal-50 hover:bg-teal-100 text-teal-700 border border-teal-200 transition-all cursor-pointer"
                                       >

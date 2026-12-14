@@ -26,14 +26,17 @@ export const QuestionItem = ({
   const isSectionMaxMet = sec.maxQuestionsToAttempt > 0 && attemptedCount >= sec.maxQuestionsToAttempt && !hasMarks && !isQuestionAlreadyAttempted;
   const isCompleted = hasMarks || m.isAttempted || isSkipped;
 
-  // Format question display label (e.g. 1a, 1b, 2)
-  const partLabel = q.part ? (q.part.startsWith('(') ? q.part : `${q.part}`) : '';
+  // Format question display label (e.g. 1(a), 1(b), 2)
+  const partLabel = q.part ? (String(q.part).startsWith('(') ? q.part : `(${q.part})`) : '';
   const displayQNo = `${q.questionNo}${partLabel}`;
 
   // Optional group checks
   const conflictingGroupQ = getConflictingGroupQuestion(q);
   const otherQuestionHasMarks = Boolean(conflictingGroupQ);
-  const groupCode = q.optionalGroupCode?.trim();
+  const rawGroupCode = q.optionalGroupCode?.trim();
+  const groupCode = rawGroupCode && rawGroupCode.toUpperCase() !== '__OPTIONAL__' && !rawGroupCode.toUpperCase().endsWith('-OPTIONAL')
+    ? rawGroupCode
+    : '';
 
   // If BOTH this question and another question have marks -> group conflict! Neither is disabled
   const isGroupConflict = thisQuestionHasMarks && otherQuestionHasMarks;
@@ -50,6 +53,18 @@ export const QuestionItem = ({
         targetQuestion: q,
         conflictingQuestion: conflictingGroupQ,
         groupCode
+      });
+      return;
+    }
+    if (isSectionMaxMet) {
+      if (isEffectiveReadOnly) {
+        message.warning(`Section '${sec.name}' maximum attempt limit (${sec.maxQuestionsToAttempt} questions) has already been reached.`);
+        return;
+      }
+      onGroupSwitch({
+        targetQuestion: q,
+        section: sec,
+        isSectionLimit: true
       });
       return;
     }

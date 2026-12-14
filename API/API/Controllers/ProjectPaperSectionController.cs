@@ -208,7 +208,7 @@ namespace API.Controllers
                         questionTypeId    = qm.QuestionTypeId,
                         type              = qm.Type != null ? qm.Type : "MCQ",
                         isOptional        = !string.IsNullOrEmpty(qm.Group),
-                        optionalGroupCode = qm.Group
+                        optionalGroupCode = IsStandaloneOptionalMarker(qm.Group, master.Name) ? null : qm.Group
                     })
                     .ToListAsync();
 
@@ -351,7 +351,7 @@ namespace API.Controllers
                         return BadRequest(new { success = false, message = $"Question marks cannot be negative in section '{dto.Name}'." });
 
                     var grouped = dto.Questions
-                        .Where(q => !string.IsNullOrWhiteSpace(q.OptionalGroupCode))
+                        .Where(q => !string.IsNullOrWhiteSpace(q.OptionalGroupCode) && !IsStandaloneOptionalMarker(q.OptionalGroupCode, dto.Name))
                         .GroupBy(q => q.OptionalGroupCode!.Trim().ToUpper());
 
                     foreach (var grp in grouped)
@@ -544,7 +544,7 @@ namespace API.Controllers
                             QuestionTypeId = qTypeId ?? defType?.QuestionTypeId ?? 1,
                             Type           = !string.IsNullOrWhiteSpace(qTypeName) ? qTypeName : "MCQ",
                             Marks          = q.Marks,
-                            Group          = !string.IsNullOrWhiteSpace(q.OptionalGroupCode) ? q.OptionalGroupCode.Trim() : null,
+                            Group          = ResolveStoredGroup(q.IsOptional, q.OptionalGroupCode, masterName),
                             Status         = true,
                             CreatedAt      = DateTime.UtcNow
                         };
@@ -615,7 +615,7 @@ namespace API.Controllers
                         return BadRequest(new { success = false, message = $"Question marks cannot be negative in section '{dto.Name}'." });
 
                     var grouped = dto.Questions
-                        .Where(q => !string.IsNullOrWhiteSpace(q.OptionalGroupCode))
+                        .Where(q => !string.IsNullOrWhiteSpace(q.OptionalGroupCode) && !IsStandaloneOptionalMarker(q.OptionalGroupCode, dto.Name))
                         .GroupBy(q => q.OptionalGroupCode!.Trim().ToUpper());
 
                     foreach (var grp in grouped)
@@ -832,7 +832,7 @@ namespace API.Controllers
                                 QuestionTypeId = qTypeId ?? defTypeUpdate?.QuestionTypeId ?? 1,
                                 Type           = !string.IsNullOrWhiteSpace(qTypeName) ? qTypeName : "MCQ",
                                 Marks          = q.Marks,
-                                Group          = !string.IsNullOrWhiteSpace(q.OptionalGroupCode) ? q.OptionalGroupCode.Trim() : null,
+                                Group          = ResolveStoredGroup(q.IsOptional, q.OptionalGroupCode, newMaster.Name),
                                 Status         = true,
                                 CreatedAt      = DateTime.UtcNow
                             };
@@ -943,7 +943,7 @@ namespace API.Controllers
                                 QuestionTypeId = qTypeId ?? defTypeDirect?.QuestionTypeId ?? 1,
                                 Type           = !string.IsNullOrWhiteSpace(qTypeName) ? qTypeName : "MCQ",
                                 Marks          = q.Marks,
-                                Group          = !string.IsNullOrWhiteSpace(q.OptionalGroupCode) ? q.OptionalGroupCode.Trim() : null,
+                                Group          = ResolveStoredGroup(q.IsOptional, q.OptionalGroupCode, master.Name),
                                 Status         = true,
                                 CreatedAt      = DateTime.UtcNow
                             };
@@ -1462,12 +1462,32 @@ namespace API.Controllers
                                 questionTypeId    = typeId,
                                 type              = !string.IsNullOrWhiteSpace(typeName) ? typeName : "MCQ",
                                 isOptional        = !string.IsNullOrEmpty(qm.Group),
-                                optionalGroupCode = qm.Group,
+                                optionalGroupCode = IsStandaloneOptionalMarker(qm.Group, sm.Name) ? null : qm.Group,
                                 marks             = qm.Marks > 0 ? qm.Marks : qMarks
                             };
                         }).ToList()
                 };
             }).ToList();
+        }
+
+        private static bool IsStandaloneOptionalMarker(string? groupCode, string? sectionName = null)
+        {
+            if (string.IsNullOrWhiteSpace(groupCode)) return false;
+            var trimmed = groupCode.Trim();
+            if (trimmed.Equals("__OPTIONAL__", StringComparison.OrdinalIgnoreCase)) return true;
+            if (!string.IsNullOrWhiteSpace(sectionName) &&
+                trimmed.Equals($"{sectionName.Trim()}-Optional", StringComparison.OrdinalIgnoreCase))
+                return true;
+            return trimmed.EndsWith("-Optional", StringComparison.OrdinalIgnoreCase);
+        }
+
+        private static string? ResolveStoredGroup(bool isOptional, string? optionalGroupCode, string? sectionName = null)
+        {
+            if (!string.IsNullOrWhiteSpace(optionalGroupCode) && !IsStandaloneOptionalMarker(optionalGroupCode, sectionName))
+                return optionalGroupCode.Trim();
+            if (isOptional)
+                return "__OPTIONAL__";
+            return null;
         }
 
         private Task<int> SyncScriptsBatchIdAsync(int projectPaperId, int? batchId)

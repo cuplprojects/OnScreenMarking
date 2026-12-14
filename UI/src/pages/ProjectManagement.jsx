@@ -34,6 +34,26 @@ export default function ProjectManagement() {
 
   // Fetch active sessions for the modal
   const [sessions, setSessions] = useState([]);
+  const [togglingAutoAllocId, setTogglingAutoAllocId] = useState(null);
+
+  const handleToggleAutoAllocation = async (project) => {
+    const nextEnabled = !Boolean(project.autoAllocationEnabled);
+    try {
+      setTogglingAutoAllocId(project.projectId);
+      const res = await apiCall(`/settings/project-auto-allocation/${project.projectId}`, {
+        method: 'PUT',
+        body: JSON.stringify({ autoAllocationEnabled: nextEnabled }),
+      });
+      if (res?.success) {
+        message.success(res.message || `Auto allocation ${nextEnabled ? 'enabled' : 'disabled'}.`);
+        refresh();
+      }
+    } catch (err) {
+      message.error(err?.message || 'Failed to update auto allocation setting');
+    } finally {
+      setTogglingAutoAllocId(null);
+    }
+  };
 
   useEffect(() => {
     const fetchSessions = async () => {
@@ -106,7 +126,8 @@ export default function ProjectManagement() {
   const [formData, setFormData] = useState({
     projectName: '',
     sessionId: '',
-    isActive: true
+    isActive: true,
+    autoAllocationEnabled: false
   });
 
   // Register into the unified header bar
@@ -126,7 +147,7 @@ export default function ProjectManagement() {
       actionLabel: canCreate ? 'Add Project' : undefined,
       onAction: canCreate ? () => {
         setEditingId(null);
-        setFormData({ projectName: '', sessionId: '', isActive: true });
+        setFormData({ projectName: '', sessionId: '', isActive: true, autoAllocationEnabled: false });
         setShowForm(true);
       } : undefined,
       count: totalCount,
@@ -139,14 +160,15 @@ export default function ProjectManagement() {
       projectName: project.projectName,
       sessionId: project.sessionId || project.session?.sessionId || '',
       universityId: project.universityId || activeUniversityId || 1,
-      isActive: project.isActive !== undefined ? project.isActive : true
+      isActive: project.isActive !== undefined ? project.isActive : true,
+      autoAllocationEnabled: Boolean(project.autoAllocationEnabled)
     });
     setEditingId(project.projectId);
     setShowForm(true);
   };
 
   const handleCancel = () => {
-    setFormData({ projectName: '', sessionId: '', universityId: '', isActive: true });
+    setFormData({ projectName: '', sessionId: '', universityId: '', isActive: true, autoAllocationEnabled: false });
     setEditingId(null);
     setShowForm(false);
   };
@@ -307,6 +329,7 @@ export default function ProjectManagement() {
                       />
                     </div>
                   </th>
+                  <th className="py-2.5 text-center md:px-6 px-4">Auto Allocation</th>
                   <th className="py-2.5 text-right md:px-6 px-4">Actions</th>
                 </tr>
               </thead>
@@ -342,6 +365,30 @@ export default function ProjectManagement() {
                         <span className={`w-1.5 h-1.5 rounded-full ${project.isActive ? 'bg-emerald-500' : 'bg-rose-500'}`}></span>
                         {project.isActive ? 'Active' : 'Inactive'}
                       </span>
+                    </td>
+                    <td className="py-2.5 text-center md:px-6 px-4">
+                      <div className="inline-flex items-center gap-2">
+                        <button
+                          type="button"
+                          role="switch"
+                          aria-checked={Boolean(project.autoAllocationEnabled)}
+                          disabled={!project.isActive || togglingAutoAllocId === project.projectId || !hasPermission('UPDATE_PROJECT')}
+                          onClick={() => handleToggleAutoAllocation(project)}
+                          title={project.isActive ? (project.autoAllocationEnabled ? 'Auto Allocation ON' : 'Auto Allocation OFF (Manual only)') : 'Activate project to configure'}
+                          className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none disabled:opacity-50 disabled:cursor-not-allowed ${
+                            project.autoAllocationEnabled ? 'bg-teal-700' : 'bg-gray-300'
+                          }`}
+                        >
+                          <span
+                            className={`pointer-events-none inline-block h-4 w-4 transform rounded-full bg-white shadow ring-0 transition duration-200 ease-in-out ${
+                              project.autoAllocationEnabled ? 'translate-x-4' : 'translate-x-0'
+                            }`}
+                          />
+                        </button>
+                        <span className={`text-[10px] font-bold uppercase ${project.autoAllocationEnabled ? 'text-teal-700' : 'text-gray-400'}`}>
+                          {project.autoAllocationEnabled ? 'ON' : 'OFF'}
+                        </span>
+                      </div>
                     </td>
                     <td className="py-2.5 text-right whitespace-nowrap md:px-6 px-4">
                       <div className="flex items-center justify-end gap-2">

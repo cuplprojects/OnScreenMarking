@@ -47,6 +47,18 @@ const markingService = {
     }
   },
 
+  // Get script marking session info without creating a draft marking row
+  getScriptSessionInfo: async (scriptId) => {
+    try {
+      const response = await apiCall(`/marking/script/${scriptId}/session-info`, {
+        hideErrorToast: true,
+      });
+      return response;
+    } catch (error) {
+      throw error.message || error;
+    }
+  },
+
   // Create new marking
   createMarking: async (allocationId, examinerId, totalMarks, remarks = '') => {
     try {
@@ -117,16 +129,52 @@ const markingService = {
     }
   },
 
-  // Save draft marks to Redis
-  saveDraftMarks: async (scriptId, examinerId, draftData) => {
+  // Sync accumulated active evaluation time (seconds) via marking or allocation ID
+  syncActiveTime: async (markingId, elapsedSeconds, keepalive = false) => {
     try {
+      const response = await apiCall(`/marking/${markingId}/active-time`, {
+        method: 'POST',
+        body: { elapsedSeconds },
+        hideErrorToast: true,
+        ...(keepalive ? { keepalive: true } : {}),
+      });
+      return response;
+    } catch (error) {
+      throw error.message || error;
+    }
+  },
+
+  syncAllocationActiveTime: async (allocationId, elapsedSeconds, keepalive = false) => {
+    try {
+      const response = await apiCall(`/marking/allocation/${allocationId}/active-time`, {
+        method: 'POST',
+        body: { elapsedSeconds },
+        hideErrorToast: true,
+        ...(keepalive ? { keepalive: true } : {}),
+      });
+      return response;
+    } catch (error) {
+      throw error.message || error;
+    }
+  },
+
+  // Save draft marks & annotations to backend cache/storage
+  saveDraftMarks: async (scriptId, examinerId, draftData, annotationsData = undefined, keepalive = false) => {
+    try {
+      const payload = {
+        examinerId,
+        draftData
+      };
+      if (Array.isArray(annotationsData)) {
+        payload.annotationsData = annotationsData;
+      }
+      const bodyStr = JSON.stringify(payload);
+      const useKeepalive = Boolean(keepalive && bodyStr.length < 60000);
       const response = await apiCall(`/marking/${scriptId}/draft`, {
         method: 'POST',
-        body: JSON.stringify({
-          examinerId,
-          draftData
-        }),
-        hideErrorToast: true
+        body: bodyStr,
+        hideErrorToast: true,
+        ...(useKeepalive ? { keepalive: true } : {}),
       });
       return response;
     } catch (error) {

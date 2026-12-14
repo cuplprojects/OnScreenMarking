@@ -82,7 +82,7 @@ namespace API.Services
                 // Find active allocations (AssignmentStatus == true) for this university where:
                 // 1. (Deadline.HasValue ? Deadline <= DateTime.UtcNow : AllocatedAt <= cutoffTime)
                 // 2. Paper belongs to this university
-                // 3. Script marking is NOT submitted
+                // 3. Script does NOT have any entry in Markings table (submitted or draft — keep all scripts where action was taken)
                 var expiredAllocations = await _context.Allocations
                     .AsTracking()
                     .Include(a => a.Script)
@@ -90,7 +90,8 @@ namespace API.Services
                                 (a.Deadline.HasValue ? a.Deadline.Value <= DateTime.UtcNow : a.AllocatedAt <= cutoffTime) &&
                                 ((a.Script.ProjectPaper.Paper != null && a.Script.ProjectPaper.Paper.UniversityId == universityId) ||
                                  (a.Script.ProjectPaper.Project != null && a.Script.ProjectPaper.Project.UniversityId == universityId)) &&
-                                !_context.Markings.Any(m => m.AllocationId == a.AllocationId && m.Status == MarkingStatus.submitted) &&
+                                (a.Script.ProjectPaper.Project != null && a.Script.ProjectPaper.Project.AutoAllocationEnabled) &&
+                                !_context.Markings.Any(m => m.ScriptId == a.ScriptId || m.AllocationId == a.AllocationId) &&
                                 a.Script.Status != ScriptStatus.completed)
                     .ToListAsync();
 
@@ -171,7 +172,9 @@ namespace API.Services
                         .ThenInclude(pp => pp.Project)
                     .Where(s => s.ProjectPaper != null &&
                                 s.ProjectPaper.IsActive &&
-                                (s.ProjectPaper.Project == null || s.ProjectPaper.Project.IsActive) &&
+                                s.ProjectPaper.Project != null &&
+                                s.ProjectPaper.Project.IsActive &&
+                                s.ProjectPaper.Project.AutoAllocationEnabled &&
                                 ((s.ProjectPaper.Paper != null && s.ProjectPaper.Paper.UniversityId == universityId) ||
                                  (s.ProjectPaper.Project != null && s.ProjectPaper.Project.UniversityId == universityId)) &&
                                 (s.Status == ScriptStatus.pending || (s.Status != ScriptStatus.completed && !_context.Allocations.Any(a => a.ScriptId == s.Id && a.AssignmentStatus))) &&
@@ -181,6 +184,10 @@ namespace API.Services
 
                 if (!pendingScripts.Any())
                 {
+                    if (reassignedCount > 0)
+                    {
+                        await transaction.CommitAsync();
+                    }
                     return (true, 0, reassignedCount, reassignedCount > 0 
                         ? $"Reassigned {reassignedCount} expired allocation(s). No pending scripts found for university {universityId}. No allocation performed."
                         : $"No pending scripts found for university {universityId}. No allocation performed.");
@@ -226,6 +233,10 @@ namespace API.Services
 
                 if (!eligibleScripts.Any())
                 {
+                    if (reassignedCount > 0)
+                    {
+                        await transaction.CommitAsync();
+                    }
                     string info = unreadyPapersInfo.Any()
                         ? $" Cannot allocate: each paper must have sections configured with a batch, a question paper PDF uploaded, and active examiners assigned. Unready papers: {string.Join("; ", unreadyPapersInfo)}."
                         : " No eligible project papers found with configured sections/batch, question paper PDF, and assigned examiners.";
@@ -253,6 +264,10 @@ namespace API.Services
                 var allAssignedExaminers = paperExaminersMap.Values.SelectMany(list => list).DistinctBy(e => e.Id).ToList();
                 if (!allAssignedExaminers.Any())
                 {
+                    if (reassignedCount > 0)
+                    {
+                        await transaction.CommitAsync();
+                    }
                     return (false, 0, reassignedCount, $"No active examiners assigned in PaperExaminers table for the eligible project papers of university {universityId}. Please assign examiners to papers first.");
                 }
 
@@ -431,13 +446,19 @@ namespace API.Services
                     .Include(pp => pp.Paper)
                     .Include(pp => pp.Project)
                     .Where(pp => pp.IsActive &&
-                                 (pp.Project == null || pp.Project.IsActive) &&
+                                 pp.Project != null &&
+                                 pp.Project.IsActive &&
+                                 pp.Project.AutoAllocationEnabled &&
                                  ((pp.Paper != null && pp.Paper.UniversityId == universityId) ||
                                   (pp.Project != null && pp.Project.UniversityId == universityId)))
                     .ToListAsync();
 
                 if (!allProjectPapers.Any())
                 {
+                    if (crossedCompletionDate)
+                    {
+                        await transaction.CommitAsync();
+                    }
                     return (true, 0, $"No active project papers found for university {universityId}.");
                 }
 
@@ -471,6 +492,10 @@ namespace API.Services
 
                 if (!eligibleProjectPaperIds.Any())
                 {
+                    if (crossedCompletionDate)
+                    {
+                        await transaction.CommitAsync();
+                    }
                     string info = unreadyPapersInfo.Any()
                         ? $" Cannot allocate: each paper must have sections configured with a batch, a question paper PDF uploaded, and active examiners assigned. Unready papers: {string.Join("; ", unreadyPapersInfo)}."
                         : " No eligible project papers found with configured sections/batch, question paper PDF, and assigned examiners.";
@@ -976,16 +1001,19 @@ namespace API.Services
 
             try
             {
-                // Early check: avoid executing multi-university checks if there are no pending scripts and no overdue allocations
+                // Early check: run checks whenever pending scripts exist OR untouched active allocations are overdue / missing a Deadline
                 bool hasPendingScripts = await _context.Scripts
                     .AnyAsync(s => s.Status == ScriptStatus.pending || 
                                   (s.Status != ScriptStatus.completed && !_context.Allocations.Any(a => a.ScriptId == s.Id && a.AssignmentStatus)));
-                bool hasOverdueAllocations = await _context.Allocations
-                    .AnyAsync(a => a.AssignmentStatus && a.Deadline.HasValue && a.Deadline.Value < DateTime.UtcNow);
+                bool hasOverdueOrNullDeadlineAllocations = await _context.Allocations
+                    .AnyAsync(a => a.AssignmentStatus &&
+                                   a.Script.Status != ScriptStatus.completed &&
+                                   !_context.Markings.Any(m => m.ScriptId == a.ScriptId || m.AllocationId == a.AllocationId) &&
+                                   (!a.Deadline.HasValue || a.Deadline.Value <= DateTime.UtcNow));
 
-                if (!hasPendingScripts && !hasOverdueAllocations)
+                if (!hasPendingScripts && !hasOverdueOrNullDeadlineAllocations)
                 {
-                    _logger.LogDebug("Auto-allocation check: No pending scripts or overdue allocations. Skipping cycle.");
+                    _logger.LogDebug("Auto-allocation check: No pending scripts or overdue/unbounded untouched allocations. Skipping cycle.");
                     return (0, 0);
                 }
 

@@ -81,19 +81,36 @@ export const GroupSwitchModal = ({
   onClose
 }) => {
   if (!modalData) return null;
-  const { targetQuestion, conflictingQuestion, groupCode, conflictingParts } = modalData;
+  const {
+    targetQuestion,
+    conflictingQuestion,
+    groupCode,
+    conflictingParts,
+    conflictItems,
+    limitCount,
+    sectionName,
+    isSectionLimit
+  } = modalData;
 
-  const partsList = conflictingParts && conflictingParts.length > 0 ? conflictingParts : [conflictingQuestion];
-  const totalConflictingMarks = partsList.reduce((sum, p) => sum + (Number(questionMarks[p.questionId]?.marksAwarded) || 0), 0);
+  const formatPart = (p) => (p && p !== 'Part' ? (String(p).startsWith('(') ? p : `(${p})`) : '');
+  const targetLabel = targetQuestion?.part && targetQuestion.part !== 'Part'
+    ? `${targetQuestion.questionNo}${formatPart(targetQuestion.part)}`
+    : targetQuestion?.questionNo;
 
-  const targetLabel = targetQuestion.part && targetQuestion.part !== 'Part'
-    ? `${targetQuestion.questionNo} (${targetQuestion.part})`
-    : targetQuestion.questionNo;
+  // Build list of awarded questions user can choose to clear (supports both 3-of-5 attempt limit & multi-question/single-question groups)
+  const itemsToDisplay = Array.isArray(conflictItems) && conflictItems.length > 0
+    ? conflictItems
+    : (conflictingQuestion
+        ? [{
+            questionNo: conflictingQuestion.questionNo,
+            parts: conflictingParts && conflictingParts.length > 0 ? conflictingParts : [conflictingQuestion]
+          }]
+        : []);
 
-  const distinctParts = partsList.filter(p => p.part && p.part !== 'Part').map(p => p.part);
-  const conflictingLabel = distinctParts.length > 0
-    ? `${conflictingQuestion.questionNo} (${distinctParts.join(', ')})`
-    : conflictingQuestion.questionNo;
+  const resolvedLimit = limitCount || 1;
+  const headerSubtitle = isSectionLimit
+    ? `${sectionName || 'This section'} allows only ${resolvedLimit} question${resolvedLimit > 1 ? 's' : ''} to be awarded marks`
+    : `Optional Group ${groupCode} allows only ${resolvedLimit} question${resolvedLimit > 1 ? 's' : ''} to be evaluated`;
 
   return (
     <div className="fixed inset-0 bg-black/50 backdrop-blur-xs flex items-center justify-center z-[80] p-4">
@@ -103,40 +120,59 @@ export const GroupSwitchModal = ({
             <AlertCircle size={22} className="text-amber-600" />
           </div>
           <div>
-            <h3 className="font-bold text-gray-900 text-sm">Switch to Question {targetLabel}?</h3>
-            <p className="text-xs text-gray-500">Optional Group {groupCode} allows only 1 question to be evaluated</p>
+            <h3 className="font-bold text-gray-900 text-sm">Switch & Award Marks to Question {targetLabel}?</h3>
+            <p className="text-xs text-gray-500">{headerSubtitle}</p>
           </div>
         </div>
 
-        <div className="bg-amber-50/80 border border-amber-200 rounded-lg p-3 text-xs text-gray-700 mb-4 space-y-1.5">
-          <p>
-            <strong>Question {conflictingLabel}</strong> currently holds{' '}
-            <span className="font-bold text-teal-800">
-              {totalConflictingMarks} marks
-            </span> in Optional Group {groupCode}.
+        <div className="bg-amber-50/80 border border-amber-200 rounded-lg p-3 text-xs text-gray-700 mb-3 space-y-2">
+          <p className="font-semibold text-gray-800">
+            You have already awarded marks to {itemsToDisplay.length} question{itemsToDisplay.length > 1 ? 's' : ''}, and only {resolvedLimit} can be awarded. Clear one below to award marks to <strong>Question {targetLabel}</strong>:
           </p>
-          <p className="text-gray-600">
-            To evaluate <strong>Question {targetLabel}</strong> instead, the marks and annotation for Question {conflictingLabel} will be cleared.
-          </p>
+
+          <div className="space-y-1.5 max-h-56 overflow-y-auto pr-0.5">
+            {itemsToDisplay.map((item) => {
+              const partsList = item.parts || [];
+              const totalMarks = partsList.reduce((sum, p) => sum + (Number(questionMarks[p.questionId]?.marksAwarded) || 0), 0);
+              const partBreakdown = partsList
+                .filter(p => p.part && p.part !== 'Part')
+                .map(p => `${p.questionNo}${formatPart(p.part)}: ${Number(questionMarks[p.questionId]?.marksAwarded) || 0}m`);
+              const qLabel = partBreakdown.length > 0
+                ? `Q${item.questionNo} (${partBreakdown.join(', ')})`
+                : `Q${item.questionNo}`;
+
+              return (
+                <div
+                  key={item.questionNo}
+                  className="flex items-center justify-between gap-2 bg-white border border-amber-200/80 rounded-lg px-2.5 py-2 shadow-2xs"
+                >
+                  <div className="min-w-0">
+                    <span className="font-bold text-gray-900 block truncate">{qLabel}</span>
+                    <span className="text-[11px] font-bold text-teal-700">{totalMarks} marks awarded</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onConfirmSwitch(targetQuestion, partsList[0] || item, partsList);
+                      onClose();
+                    }}
+                    className="px-2.5 py-1.5 text-[11px] font-bold text-white bg-teal-600 hover:bg-teal-700 rounded-md shadow-2xs transition-colors cursor-pointer shrink-0"
+                  >
+                    Clear Q{item.questionNo}
+                  </button>
+                </div>
+              );
+            })}
+          </div>
         </div>
 
-        <div className="flex gap-2 justify-end">
+        <div className="flex justify-end">
           <button
             type="button"
             onClick={onClose}
             className="px-3.5 py-2 text-xs font-semibold text-gray-600 bg-gray-100 hover:bg-gray-200 rounded-lg transition-colors cursor-pointer"
           >
             Cancel
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              onConfirmSwitch(targetQuestion, conflictingQuestion, partsList);
-              onClose();
-            }}
-            className="px-3.5 py-2 text-xs font-semibold text-white bg-teal-600 hover:bg-teal-700 rounded-lg shadow-sm transition-colors cursor-pointer flex items-center gap-1.5"
-          >
-            <span>Clear Q{conflictingLabel} & Mark Q{targetLabel}</span>
           </button>
         </div>
       </div>

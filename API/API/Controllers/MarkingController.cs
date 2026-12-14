@@ -82,7 +82,14 @@ namespace API.Controllers
                         await _context.SaveChangesAsync();
                     }
 
-                    // Return existing without modifying it (examiner resumes from where they left off)
+                    // Reset active session checkpoint when resuming a non-submitted marking
+                    if (existingMarking.Status != MarkingStatus.submitted && allocation.AssignmentStatus)
+                    {
+                        allocation.StartedAt = DateTime.UtcNow;
+                        await _context.SaveChangesAsync();
+                    }
+
+                    // Return existing without modifying marks (examiner resumes active timer from saved seconds)
                     var existingMarkingDto = new MarkingDto
                     {
                         Id = existingMarking.Id,
@@ -95,10 +102,13 @@ namespace API.Controllers
                         Status = existingMarking.Status,
                         StartedAt = existingMarking.StartedAt,
                         TimePerCopyMinutes = timePerCopy,
+                        ActiveSecondsSpent = allocation.TimeTakenSeconds,
                         ProjectId = existingMarking.ProjectId
                     };
                     return Ok(existingMarkingDto);
                 }
+
+                allocation.StartedAt = DateTime.UtcNow;
 
                 var marking = new Marking
                 {
@@ -139,7 +149,8 @@ namespace API.Controllers
                             Remarks = concurrentMarking.Remarks,
                             Status = concurrentMarking.Status,
                             StartedAt = concurrentMarking.StartedAt,
-                            TimePerCopyMinutes = timePerCopy
+                            TimePerCopyMinutes = timePerCopy,
+                            ActiveSecondsSpent = allocation.TimeTakenSeconds
                         });
                     }
                     throw;
@@ -156,7 +167,8 @@ namespace API.Controllers
                     Remarks = marking.Remarks,
                     Status = marking.Status,
                     StartedAt = marking.StartedAt,
-                    TimePerCopyMinutes = timePerCopy
+                    TimePerCopyMinutes = timePerCopy,
+                    ActiveSecondsSpent = allocation.TimeTakenSeconds
                 };
 
                 return CreatedAtAction(nameof(GetMarking), new { id = marking.Id }, markingDto);
@@ -201,7 +213,8 @@ namespace API.Controllers
                     Status = marking.Status,
                     StartedAt = marking.StartedAt,
                     SubmittedAt = marking.SubmittedAt,
-                    TimePerCopyMinutes = timePerCopy
+                    TimePerCopyMinutes = timePerCopy,
+                    ActiveSecondsSpent = marking.Allocation?.TimeTakenSeconds ?? 0
                 };
 
                 return Ok(markingDto);
@@ -210,6 +223,105 @@ namespace API.Controllers
             {
                 return StatusCode(500, new { success = false, message = "An unexpected error occurred while processing your request." });
             }
+        }
+
+        [HttpPost("{markingId}/active-time")]
+        [RequirePermission("CREATE_MARKING", "UPDATE_MARKING")]
+        public async Task<IActionResult> SyncActiveMarkingTime(int markingId, [FromBody] ActiveTimeHeartbeatRequest request)
+        {
+            try
+            {
+                var loggedInUserIdStr = User.FindFirst("id")?.Value;
+                if (!int.TryParse(loggedInUserIdStr, out int authenticatedExaminerId))
+                {
+                    return Unauthorized(new { success = false, message = "Invalid token claims" });
+                }
+
+                var marking = await _context.Markings
+                    .AsTracking()
+                    .Include(m => m.Allocation)
+                    .FirstOrDefaultAsync(m => m.Id == markingId);
+
+                if (marking == null)
+                    return NotFound(new { success = false, message = "Marking not found" });
+
+                if (marking.ExaminerId != authenticatedExaminerId)
+                    return StatusCode(403, new { success = false, message = "You can only update time for your own markings." });
+
+                if (marking.Status == MarkingStatus.submitted)
+                    return Ok(new { success = true, activeSecondsSpent = marking.Allocation?.TimeTakenSeconds ?? 0 });
+
+                var allocation = marking.Allocation;
+                if (allocation == null || !allocation.AssignmentStatus)
+                    return StatusCode(403, new { success = false, message = "Allocation is no longer active." });
+
+                var activeSeconds = await SyncAllocationTimeAsync(allocation, request?.ElapsedSeconds ?? 0);
+
+                return Ok(new
+                {
+                    success = true,
+                    activeSecondsSpent = activeSeconds
+                });
+            }
+            catch (Exception)
+            {
+                return StatusCode(500, new { success = false, message = "An unexpected error occurred while processing your request." });
+            }
+        }
+
+        [HttpPost("allocation/{allocationId}/active-time")]
+        [RequirePermission("CREATE_MARKING", "UPDATE_MARKING")]
+        public async Task<IActionResult> SyncActiveAllocationTime(int allocationId, [FromBody] ActiveTimeHeartbeatRequest request)
+        {
+            try
+            {
+                var loggedInUserIdStr = User.FindFirst("id")?.Value;
+                if (!int.TryParse(loggedInUserIdStr, out int authenticatedExaminerId))
+                {
+                    return Unauthorized(new { success = false, message = "Invalid token claims" });
+                }
+
+                var allocation = await _context.Allocations
+                    .AsTracking()
+                    .FirstOrDefaultAsync(a => a.AllocationId == allocationId);
+
+                if (allocation == null || !allocation.AssignmentStatus)
+                    return StatusCode(403, new { success = false, message = "Allocation is no longer active." });
+
+                if (allocation.ExaminerId != authenticatedExaminerId)
+                    return StatusCode(403, new { success = false, message = "You can only update time for your own allocations." });
+
+                var activeSeconds = await SyncAllocationTimeAsync(allocation, request?.ElapsedSeconds ?? 0);
+
+                return Ok(new
+                {
+                    success = true,
+                    activeSecondsSpent = activeSeconds
+                });
+            }
+            catch (Exception)
+            {
+                return StatusCode(500, new { success = false, message = "An unexpected error occurred while processing your request." });
+            }
+        }
+
+        private async Task<int> SyncAllocationTimeAsync(Allocation allocation, int requestedSeconds)
+        {
+            int serverElapsed = allocation.StartedAt.HasValue
+                ? Math.Max(0, (int)Math.Ceiling((DateTime.UtcNow - allocation.StartedAt.Value).TotalSeconds))
+                : 0;
+
+            int requestedElapsed = Math.Max(0, requestedSeconds);
+            int acceptedDelta = Math.Min(requestedElapsed, serverElapsed + 2);
+
+            if (acceptedDelta > 0)
+            {
+                allocation.TimeTakenSeconds += acceptedDelta;
+            }
+            allocation.StartedAt = DateTime.UtcNow;
+
+            await _context.SaveChangesAsync();
+            return allocation.TimeTakenSeconds;
         }
 
         [HttpPut("{id}")]
@@ -262,6 +374,106 @@ namespace API.Controllers
             }
         }
 
+        private static string GetAnnotationDraftCacheKey(int scriptId, int examinerId) =>
+            $"draft_annotations_{scriptId}_{examinerId}";
+
+        private static string GetAnnotationDraftFilePath(int scriptId, int examinerId) =>
+            Path.Combine(Directory.GetCurrentDirectory(), "Uploads", "DraftAnnotations", $"{scriptId}_{examinerId}.json");
+
+        private async Task SaveAnnotationsDraftAsync(int scriptId, int examinerId, JsonElement annotationsData)
+        {
+            if (annotationsData.ValueKind != JsonValueKind.Array)
+            {
+                return;
+            }
+
+            var serialized = JsonSerializer.Serialize(annotationsData);
+
+            try
+            {
+                var cacheKey = GetAnnotationDraftCacheKey(scriptId, examinerId);
+                var options = new DistributedCacheEntryOptions()
+                    .SetAbsoluteExpiration(TimeSpan.FromDays(30));
+                await _cache.SetStringAsync(cacheKey, serialized, options);
+            }
+            catch
+            {
+                // Continue to disk persistence fallback
+            }
+
+            try
+            {
+                var filePath = GetAnnotationDraftFilePath(scriptId, examinerId);
+                var dir = Path.GetDirectoryName(filePath);
+                if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir))
+                {
+                    Directory.CreateDirectory(dir);
+                }
+                await System.IO.File.WriteAllTextAsync(filePath, serialized);
+            }
+            catch
+            {
+                // Ignore disk persistence failures if cache write succeeded
+            }
+        }
+
+        private async Task<JsonElement?> GetAnnotationsDraftAsync(int scriptId, int examinerId)
+        {
+            string? json = null;
+            var cacheKey = GetAnnotationDraftCacheKey(scriptId, examinerId);
+
+            try
+            {
+                json = await _cache.GetStringAsync(cacheKey);
+            }
+            catch
+            {
+            }
+
+            if (string.IsNullOrWhiteSpace(json))
+            {
+                try
+                {
+                    var filePath = GetAnnotationDraftFilePath(scriptId, examinerId);
+                    if (System.IO.File.Exists(filePath))
+                    {
+                        json = await System.IO.File.ReadAllTextAsync(filePath);
+                        if (!string.IsNullOrWhiteSpace(json))
+                        {
+                            try
+                            {
+                                await _cache.SetStringAsync(
+                                    cacheKey,
+                                    json,
+                                    new DistributedCacheEntryOptions().SetAbsoluteExpiration(TimeSpan.FromDays(30)));
+                            }
+                            catch
+                            {
+                            }
+                        }
+                    }
+                }
+                catch
+                {
+                }
+            }
+
+            if (string.IsNullOrWhiteSpace(json))
+            {
+                return null;
+            }
+
+            try
+            {
+                var parsed = JsonSerializer.Deserialize<JsonElement>(json);
+                return parsed.ValueKind == JsonValueKind.Array ? parsed : (JsonElement?)null;
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
         [HttpPost("{scriptId}/draft")]
         [RequirePermission("CREATE_MARKING", "UPDATE_MARKING")]
         public async Task<IActionResult> SaveDraftMarks(int scriptId, [FromBody] DraftMarksRequest request)
@@ -288,23 +500,46 @@ namespace API.Controllers
                     return StatusCode(403, new { success = false, message = "You are not assigned to mark this script." });
                 }
 
-                // 1. Save to Redis Cache (for fast in-memory access)
-                try
+                var isSubmitted = await _context.Markings
+                    .AnyAsync(m => m.ScriptId == scriptId && m.ExaminerId == examinerId && m.Status == MarkingStatus.submitted);
+                if (isSubmitted)
                 {
-                    var cacheKey = $"draft_marks_{scriptId}_{examinerId}";
-                    var serializedData = JsonSerializer.Serialize(request.DraftData);
-                    
-                    var options = new DistributedCacheEntryOptions()
-                        .SetAbsoluteExpiration(TimeSpan.FromDays(7));
-                    
-                    await _cache.SetStringAsync(cacheKey, serializedData, options);
+                    return StatusCode(403, new { success = false, message = "This script marking has already been submitted and locked." });
                 }
-                catch (Exception)
+
+                bool hasDraftData = request?.DraftData.HasValue == true &&
+                                    request.DraftData.Value.ValueKind != JsonValueKind.Undefined &&
+                                    request.DraftData.Value.ValueKind != JsonValueKind.Null;
+
+                bool hasAnnotationsData = request?.AnnotationsData.HasValue == true &&
+                                          request.AnnotationsData.Value.ValueKind == JsonValueKind.Array;
+
+                // 1. Save to Redis/Distributed Cache (for fast in-memory access)
+                if (hasDraftData)
                 {
-                    // Ignore cache errors so database persistence continues
+                    try
+                    {
+                        var cacheKey = $"draft_marks_{scriptId}_{examinerId}";
+                        var serializedData = JsonSerializer.Serialize(request!.DraftData!.Value);
+
+                        var options = new DistributedCacheEntryOptions()
+                            .SetAbsoluteExpiration(TimeSpan.FromDays(7));
+
+                        await _cache.SetStringAsync(cacheKey, serializedData, options);
+                    }
+                    catch (Exception)
+                    {
+                        // Ignore cache errors so database persistence continues
+                    }
+                }
+
+                if (hasAnnotationsData)
+                {
+                    await SaveAnnotationsDraftAsync(scriptId, examinerId, request!.AnnotationsData!.Value);
                 }
 
                 // 2. Persist Draft Question Marks to MySQL Database
+                int? savedMarkingId = null;
                 try
                 {
                     var marking = await _context.Markings
@@ -344,13 +579,16 @@ namespace API.Controllers
                         }
                     }
 
-                    if (marking != null)
+                    savedMarkingId = marking?.Id;
+
+                    if (marking != null && hasDraftData)
                     {
                         var parsedQuestionMarks = new List<(int QuestionId, decimal MarksAwarded, bool IsSkipped, string Remarks, bool IsAttempted)>();
+                        var draftElement = request!.DraftData!.Value;
 
-                        if (request.DraftData.ValueKind == JsonValueKind.Object)
+                        if (draftElement.ValueKind == JsonValueKind.Object)
                         {
-                            foreach (var prop in request.DraftData.EnumerateObject())
+                            foreach (var prop in draftElement.EnumerateObject())
                             {
                                 if (int.TryParse(prop.Name, out int qId))
                                 {
@@ -364,9 +602,9 @@ namespace API.Controllers
                                 }
                             }
                         }
-                        else if (request.DraftData.ValueKind == JsonValueKind.Array)
+                        else if (draftElement.ValueKind == JsonValueKind.Array)
                         {
-                            foreach (var item in request.DraftData.EnumerateArray())
+                            foreach (var item in draftElement.EnumerateArray())
                             {
                                 int qId = 0;
                                 if (item.TryGetProperty("questionMasterId", out var qmp) && qmp.ValueKind == JsonValueKind.Number)
@@ -441,7 +679,7 @@ namespace API.Controllers
                     // Ignore DB errors in background draft save so response is fast
                 }
 
-                return Ok(new { success = true, message = "Draft saved successfully" });
+                return Ok(new { success = true, message = "Draft saved successfully", markingId = savedMarkingId });
             }
             catch (Exception ex)
             {
@@ -468,6 +706,8 @@ namespace API.Controllers
                     return StatusCode(403, new { success = false, message = "You can only view your own draft marks." });
                 }
 
+                var annotationsData = await GetAnnotationsDraftAsync(scriptId, examinerId);
+
                 // 1. Try Redis cache first
                 var cacheKey = $"draft_marks_{scriptId}_{examinerId}";
                 string draftDataStr = null;
@@ -480,7 +720,7 @@ namespace API.Controllers
                 if (!string.IsNullOrEmpty(draftDataStr))
                 {
                     var draftData = JsonSerializer.Deserialize<JsonElement>(draftDataStr);
-                    return Ok(new { success = true, draftData });
+                    return Ok(new { success = true, draftData, annotationsData });
                 }
 
                 // 2. Fallback to Database QuestionMarks if cache is empty or unavailable
@@ -513,10 +753,10 @@ namespace API.Controllers
                             questionNo = qm.QuestionMaster?.Question ?? ""
                         };
                     }
-                    return Ok(new { success = true, draftData = dbDraft });
+                    return Ok(new { success = true, draftData = dbDraft, annotationsData });
                 }
 
-                return Ok(new { success = true, draftData = (object)null });
+                return Ok(new { success = true, draftData = (object)null, annotationsData });
             }
             catch (Exception ex)
             {
@@ -539,6 +779,7 @@ namespace API.Controllers
 
                 var marking = await _context.Markings
                     .AsTracking()
+                    .Include(m => m.Allocation)
                     .Include(m => m.Script)
                         .ThenInclude(s => s.ProjectPaper)
                             .ThenInclude(pp => pp.Paper)
@@ -560,16 +801,23 @@ namespace API.Controllers
                 // Allow re-submission if script status is not completed (means previous submit failed)
                 bool isResubmission = marking.Status == MarkingStatus.submitted && marking.Script.Status != ScriptStatus.completed;
 
-                // Enforce minimum required evaluation time if TimePerCopy is configured
+                // Enforce minimum required active evaluation time if TimePerCopy is configured
                 var timePerCopy = await GetTimePerCopyMinutesForScriptAsync(marking.ScriptId);
-                if (timePerCopy.HasValue && timePerCopy.Value > 0)
+                if (timePerCopy.HasValue && timePerCopy.Value > 0 && !isResubmission)
                 {
-                    var minTimeRequired = marking.StartedAt.AddMinutes(timePerCopy.Value);
-                    if (DateTime.UtcNow < minTimeRequired)
+                    int requiredSeconds = timePerCopy.Value * 60;
+                    int activeSecondsSpent = marking.Allocation?.TimeTakenSeconds ?? 0;
+                    if (activeSecondsSpent < requiredSeconds)
                     {
-                        var remainingSeconds = (int)(minTimeRequired - DateTime.UtcNow).TotalSeconds;
-                        return BadRequest(new { success = false, message = $"Minimum required evaluation time ({timePerCopy.Value} minutes) has not elapsed. Please spend at least {timePerCopy.Value} minutes on this script ({remainingSeconds} seconds remaining)." });
+                        int remainingSeconds = requiredSeconds - activeSecondsSpent;
+                        return BadRequest(new { success = false, message = $"Minimum required active evaluation time ({timePerCopy.Value} minutes) has not completed. Please spend {remainingSeconds} more seconds actively evaluating this script before submitting." });
                     }
+                }
+
+                if (marking.Allocation != null)
+                {
+                    marking.Allocation.SubmittedAt = DateTime.UtcNow;
+                    marking.Allocation.Status = AllocationStatus.submitted;
                 }
 
                 // Recalculate total marks from question marks to ensure accuracy
@@ -730,12 +978,98 @@ namespace API.Controllers
                     Status = marking.Status,
                     StartedAt = marking.StartedAt,
                     SubmittedAt = marking.SubmittedAt,
-                    TimePerCopyMinutes = timePerCopy
+                    TimePerCopyMinutes = timePerCopy,
+                    ActiveSecondsSpent = marking.Allocation?.TimeTakenSeconds ?? 0
                 };
 
                 return Ok(markingDto);
             }
             catch (Exception ex)
+            {
+                return StatusCode(500, new { success = false, message = "An unexpected error occurred while processing your request." });
+            }
+        }
+
+        [HttpGet("script/{scriptId}/session-info")]
+        public async Task<ActionResult<object>> GetScriptSessionInfo(int scriptId)
+        {
+            try
+            {
+                var (allowed, reason, statusCode) = await _scriptSecurityService.CanViewScriptAsync(User, scriptId);
+                if (!allowed)
+                {
+                    return StatusCode(statusCode, new { success = false, message = reason });
+                }
+
+                var loggedInUserType = User.FindFirst("userType")?.Value;
+                var loggedInUserIdStr = User.FindFirst("id")?.Value;
+                int? loggedInExaminerId = int.TryParse(loggedInUserIdStr, out int parsedId) ? parsedId : null;
+
+                var timePerCopy = await GetTimePerCopyMinutesForScriptAsync(scriptId);
+
+                var query = _context.Markings
+                    .Include(m => m.Allocation)
+                    .Where(m => m.ScriptId == scriptId);
+
+                if (loggedInUserType == "examiner" && loggedInExaminerId.HasValue)
+                {
+                    query = query.Where(m => m.ExaminerId == loggedInExaminerId.Value);
+                }
+
+                var marking = await query
+                    .OrderByDescending(m => m.Status == MarkingStatus.submitted)
+                    .ThenByDescending(m => m.UpdatedAt)
+                    .FirstOrDefaultAsync();
+
+                Allocation? activeAllocation = null;
+                if (loggedInUserType == "examiner" && loggedInExaminerId.HasValue)
+                {
+                    activeAllocation = await _context.Allocations
+                        .AsTracking()
+                        .FirstOrDefaultAsync(a => a.ScriptId == scriptId && a.ExaminerId == loggedInExaminerId.Value && a.AssignmentStatus);
+
+                    if (activeAllocation != null && marking?.Status != MarkingStatus.submitted)
+                    {
+                        activeAllocation.StartedAt = DateTime.UtcNow;
+                        await _context.SaveChangesAsync();
+                    }
+                }
+
+                int activeSeconds = activeAllocation?.TimeTakenSeconds ?? marking?.Allocation?.TimeTakenSeconds ?? 0;
+
+                if (marking != null)
+                {
+                    return Ok(new
+                    {
+                        hasMarking = true,
+                        id = marking.Id,
+                        scriptId = marking.ScriptId,
+                        projectId = marking.ProjectId,
+                        examinerId = marking.ExaminerId,
+                        allocationId = activeAllocation?.AllocationId ?? marking.AllocationId,
+                        totalMarks = marking.TotalMarks,
+                        percentage = marking.Percentage,
+                        remarks = marking.Remarks,
+                        status = marking.Status,
+                        startedAt = marking.StartedAt,
+                        submittedAt = marking.SubmittedAt,
+                        timePerCopyMinutes = timePerCopy,
+                        activeSecondsSpent = activeSeconds
+                    });
+                }
+
+                return Ok(new
+                {
+                    hasMarking = false,
+                    id = (int?)null,
+                    scriptId = scriptId,
+                    examinerId = loggedInExaminerId,
+                    allocationId = activeAllocation?.AllocationId,
+                    timePerCopyMinutes = timePerCopy,
+                    activeSecondsSpent = activeSeconds
+                });
+            }
+            catch (Exception)
             {
                 return StatusCode(500, new { success = false, message = "An unexpected error occurred while processing your request." });
             }
@@ -841,17 +1175,21 @@ namespace API.Controllers
                         .Where(qm => qm.Section == sm.Name)
                         .Select(q => {
                             qMarksDict.TryGetValue(q.Id, out var awarded);
+                            bool isStandaloneOpt = !string.IsNullOrWhiteSpace(q.Group) &&
+                                (q.Group.Trim().Equals("__OPTIONAL__", StringComparison.OrdinalIgnoreCase) ||
+                                 q.Group.Trim().EndsWith("-Optional", StringComparison.OrdinalIgnoreCase));
                             return new
                             {
                                 questionMasterId = q.Id,
                                 questionId = q.Id,
                                 questionNo = q.Question,
-                                marks = (decimal?)null,
+                                part = q.Part,
+                                marks = q.Marks > 0 ? (decimal?)q.Marks : null,
                                 typeId = q.QuestionTypeId,
                                 questionTypeId = q.QuestionTypeId,
                                 type = q.Type,
                                 isOptional = !string.IsNullOrEmpty(q.Group),
-                                optionalGroupCode = q.Group,
+                                optionalGroupCode = isStandaloneOpt ? null : q.Group,
                                 sectionId = sm.Id,
                                 marksAwarded = awarded?.MarksAwarded ?? 0,
                                 isSkipped = awarded?.IsSkipped ?? false,
@@ -1032,8 +1370,8 @@ namespace API.Controllers
                     }
                 }
 
-                // 4. Optional group mutual exclusivity validation (at most 1 attempted question per group)
-                var groupsAttempted = new Dictionary<string, string>();
+                // 4. Optional group mutual exclusivity validation (at most 1 distinct question per explicit optional group; sub-parts of same question share that single slot)
+                var groupsAttempted = new Dictionary<string, (string QuestionNo, string Label)>(StringComparer.OrdinalIgnoreCase);
                 foreach (var qm in questionMarks)
                 {
                     if (qm.IsSkipped) continue;
@@ -1046,16 +1384,26 @@ namespace API.Controllers
                     if (q != null && !string.IsNullOrWhiteSpace(q.Group))
                     {
                         var groupCode = q.Group.Trim().ToUpper();
+                        if (groupCode == "__OPTIONAL__" || groupCode.EndsWith("-OPTIONAL"))
+                            continue;
+
                         var groupKey = $"{q.Section}_{groupCode}";
+                        var qNoNormalized = (q.Question ?? string.Empty).Trim().ToUpperInvariant();
                         var qLabel = !string.IsNullOrWhiteSpace(q.Part) ? $"{q.Question} ({q.Part})" : q.Question;
-                        if (groupsAttempted.TryGetValue(groupKey, out var existingQNo))
+                        if (groupsAttempted.TryGetValue(groupKey, out var existing))
                         {
-                            return BadRequest(new { 
-                                success = false, 
-                                message = $"Question {qLabel} and Question {existingQNo} both belong to Optional Group '{groupCode}'. Only one question from this group can be awarded marks." 
-                            });
+                            if (!string.Equals(existing.QuestionNo, qNoNormalized, StringComparison.OrdinalIgnoreCase))
+                            {
+                                return BadRequest(new { 
+                                    success = false, 
+                                    message = $"Question {qLabel} and Question {existing.Label} both belong to Optional Group '{groupCode}'. Only one question from this group can be awarded marks." 
+                                });
+                            }
                         }
-                        groupsAttempted[groupKey] = qLabel;
+                        else
+                        {
+                            groupsAttempted[groupKey] = (qNoNormalized, qLabel);
+                        }
                     }
                 }
 
@@ -1152,20 +1500,38 @@ namespace API.Controllers
         {
             try
             {
-                var universityId = await _context.Scripts
+                var uniInfo = await _context.Scripts
                     .Where(s => s.Id == scriptId)
-                    .Select(s => (int?)s.ProjectPaper.Paper.UniversityId)
+                    .Select(s => new
+                    {
+                        PaperUniversityId = s.ProjectPaper != null && s.ProjectPaper.Paper != null ? (int?)s.ProjectPaper.Paper.UniversityId : null,
+                        ProjectPaperUniversityId = s.ProjectPaper != null && s.ProjectPaper.Project != null ? (int?)s.ProjectPaper.Project.UniversityId : null,
+                        ScriptProjectUniversityId = s.Project != null ? (int?)s.Project.UniversityId : null
+                    })
                     .FirstOrDefaultAsync();
 
+                int? universityId = uniInfo?.PaperUniversityId ?? uniInfo?.ProjectPaperUniversityId ?? uniInfo?.ScriptProjectUniversityId;
+
+                AssignmentType? assignmentType = null;
                 if (universityId.HasValue)
                 {
-                    var assignmentType = await _context.AssignmentTypes
-                        .FirstOrDefaultAsync(at => at.UniversityId == universityId.Value);
+                    assignmentType = await _context.AssignmentTypes
+                        .Where(at => at.UniversityId == universityId.Value)
+                        .OrderByDescending(at => at.UpdatedAt)
+                        .FirstOrDefaultAsync();
+                }
 
-                    if (assignmentType != null && assignmentType.TimePerCopy > 0)
-                    {
-                        return assignmentType.TimePerCopy;
-                    }
+                if (assignmentType == null)
+                {
+                    assignmentType = await _context.AssignmentTypes
+                        .Where(at => at.UniversityId == null)
+                        .OrderByDescending(at => at.UpdatedAt)
+                        .FirstOrDefaultAsync();
+                }
+
+                if (assignmentType != null && assignmentType.TimePerCopy > 0)
+                {
+                    return assignmentType.TimePerCopy;
                 }
             }
             catch { }

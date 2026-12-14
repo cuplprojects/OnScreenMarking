@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useRef, useCallback } from "react";
 import { useLocation, useNavigate, useParams } from "react-router-dom";
 import {
   ChevronDown,
@@ -185,48 +185,132 @@ const ExaminerMarking = () => {
   const [saving, setSaving] = useState(false);
   const [groupSwitchModal, setGroupSwitchModal] = useState(null);
 
-  // TimePerCopy timer state
+  // TimePerCopy active evaluation timer state
   const [timePerCopyMinutes, setTimePerCopyMinutes] = useState(0);
   const [remainingSeconds, setRemainingSeconds] = useState(0);
-  const [markingStartedAt, setMarkingStartedAt] = useState(null);
+  const [serverActiveSeconds, setServerActiveSeconds] = useState(0);
+  const serverActiveSecondsRef = useRef(0);
+  const unsyncedActiveSecondsRef = useRef(0);
+  const isFlushingTimeRef = useRef(false);
 
-  // TimePerCopy countdown timer effect
+  // Reset active time counters when switching scripts
+  const ensureMarkingPromiseRef = useRef(null);
+  const markingIdRef = useRef(null);
+  const markingExaminerIdRef = useRef(null);
+  const lastSavedDraftSigRef = useRef(null);
+  const latestDraftStateRef = useRef({
+    questionMarks: {},
+    annotations: [],
+    scriptId: null,
+    examinerId: null,
+    canSave: false,
+    dirty: false,
+  });
+
   useEffect(() => {
-    if (!timePerCopyMinutes || timePerCopyMinutes <= 0 || isMarkingSubmitted || !scriptId) {
+    unsyncedActiveSecondsRef.current = 0;
+    serverActiveSecondsRef.current = 0;
+    markingIdRef.current = null;
+    markingExaminerIdRef.current = null;
+    ensureMarkingPromiseRef.current = null;
+    lastSavedDraftSigRef.current = null;
+    setMarkingId(null);
+    setAnnotations([]);
+    setServerActiveSeconds(0);
+    setTimePerCopyMinutes(0);
+    setRemainingSeconds(0);
+  }, [scriptId]);
+
+  const flushActiveMarkingTime = useCallback(async ({ keepalive = false } = {}) => {
+    const targetMarkingId = markingIdRef.current || markingId;
+    if ((!targetMarkingId && !allocationId) || isMarkingSubmitted || isEffectiveReadOnly || isAdmin || isCoordinator) {
+      return serverActiveSecondsRef.current;
+    }
+    const delta = unsyncedActiveSecondsRef.current;
+    if (delta <= 0) {
+      return serverActiveSecondsRef.current;
+    }
+    if (isFlushingTimeRef.current && !keepalive) {
+      return serverActiveSecondsRef.current;
+    }
+
+    unsyncedActiveSecondsRef.current -= delta;
+    if (!keepalive) isFlushingTimeRef.current = true;
+
+    try {
+      const res = targetMarkingId
+        ? await markingService.syncActiveTime(targetMarkingId, delta, keepalive)
+        : await markingService.syncAllocationActiveTime(allocationId, delta, keepalive);
+      if (typeof res?.activeSecondsSpent === 'number') {
+        serverActiveSecondsRef.current = res.activeSecondsSpent;
+        setServerActiveSeconds(res.activeSecondsSpent);
+      }
+      return res?.activeSecondsSpent ?? serverActiveSecondsRef.current;
+    } catch (err) {
+      if (!keepalive) {
+        unsyncedActiveSecondsRef.current += delta;
+      }
+      return serverActiveSecondsRef.current;
+    } finally {
+      if (!keepalive) isFlushingTimeRef.current = false;
+    }
+  }, [markingId, allocationId, isMarkingSubmitted, isEffectiveReadOnly, isAdmin, isCoordinator]);
+
+  // Active TimePerCopy countdown timer effect (pauses when tab hidden/closed, resumes from DB total)
+  useEffect(() => {
+    if (!timePerCopyMinutes || timePerCopyMinutes <= 0 || isMarkingSubmitted || isEffectiveReadOnly || isAdmin || isCoordinator || (!markingId && !allocationId)) {
       setRemainingSeconds(0);
       return;
     }
 
-    const storageKey = `marking_timer_start_${scriptId}`;
-    let startTimeEpoch = sessionStorage.getItem(storageKey);
-    if (!startTimeEpoch) {
-      if (markingStartedAt) {
-        startTimeEpoch = new Date(markingStartedAt).getTime().toString();
-      } else {
-        startTimeEpoch = Date.now().toString();
-      }
-      sessionStorage.setItem(storageKey, startTimeEpoch);
-    }
-
-    const computeRemaining = () => {
-      const startMs = parseInt(sessionStorage.getItem(storageKey) || startTimeEpoch, 10);
-      const elapsedSec = Math.floor((Date.now() - startMs) / 1000);
-      const requiredTotalSec = timePerCopyMinutes * 60;
-      const left = Math.max(0, requiredTotalSec - elapsedSec);
-      setRemainingSeconds(left);
-      return left;
+    const requiredTotalSec = timePerCopyMinutes * 60;
+    const computeLeft = () => {
+      const totalActive = serverActiveSecondsRef.current + unsyncedActiveSecondsRef.current;
+      return Math.max(0, requiredTotalSec - totalActive);
     };
 
-    computeRemaining();
+    setRemainingSeconds(computeLeft());
+
     const interval = setInterval(() => {
-      const left = computeRemaining();
-      if (left <= 0) {
-        clearInterval(interval);
+      if (typeof document !== 'undefined' && document.hidden) {
+        return;
+      }
+      const leftBeforeTick = computeLeft();
+      if (leftBeforeTick > 0) {
+        unsyncedActiveSecondsRef.current += 1;
+      }
+      const leftAfterTick = computeLeft();
+      setRemainingSeconds(leftAfterTick);
+
+      if (unsyncedActiveSecondsRef.current >= 15 || (leftAfterTick === 0 && unsyncedActiveSecondsRef.current > 0)) {
+        flushActiveMarkingTime();
       }
     }, 1000);
 
-    return () => clearInterval(interval);
-  }, [timePerCopyMinutes, isMarkingSubmitted, scriptId, markingStartedAt]);
+    const handleVisibilityChange = () => {
+      if (document.hidden && unsyncedActiveSecondsRef.current > 0) {
+        flushActiveMarkingTime({ keepalive: true });
+      }
+    };
+
+    const handlePageHide = () => {
+      if (unsyncedActiveSecondsRef.current > 0) {
+        flushActiveMarkingTime({ keepalive: true });
+      }
+    };
+
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    window.addEventListener('pagehide', handlePageHide);
+
+    return () => {
+      clearInterval(interval);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.removeEventListener('pagehide', handlePageHide);
+      if (unsyncedActiveSecondsRef.current > 0) {
+        flushActiveMarkingTime({ keepalive: true });
+      }
+    };
+  }, [timePerCopyMinutes, isMarkingSubmitted, isEffectiveReadOnly, isAdmin, isCoordinator, markingId, allocationId, serverActiveSeconds, flushActiveMarkingTime]);
   const [annotations, setAnnotations] = useState([]);
   const [selectedQuestion, setSelectedQuestion] = useState(null);
   const [showRemarksModal, setShowRemarksModal] = useState(false);
@@ -722,22 +806,29 @@ const ExaminerMarking = () => {
     fetchPaperData();
   }, [paperId]);
 
-  const loadExistingQuestionMarks = async (mId, defaultMarks) => {
+  const loadExistingQuestionMarks = async (mId, defaultMarks, targetExaminerId = null) => {
     try {
       let marksToLoad = null;
-      
-      // 1. Try to fetch draft marks from Redis
-      try {
-        const draftRes = await markingService.getDraftMarks(scriptId, examinerId);
-        if (draftRes && draftRes.draftData) {
-          marksToLoad = draftRes.draftData;
+      let serverAnnotations = null;
+      const resolvedExaminerId = targetExaminerId || markingExaminerIdRef.current || examinerId;
+
+      // 1. Try to fetch draft marks & draft annotations from Redis/server cache
+      if (scriptId && resolvedExaminerId) {
+        try {
+          const draftRes = await markingService.getDraftMarks(scriptId, resolvedExaminerId);
+          if (draftRes && draftRes.draftData) {
+            marksToLoad = draftRes.draftData;
+          }
+          if (draftRes && Array.isArray(draftRes.annotationsData)) {
+            serverAnnotations = draftRes.annotationsData;
+          }
+        } catch (e) {
+          console.warn("Failed to load draft marks from Redis:", e);
         }
-      } catch (e) {
-        console.warn("Failed to load draft marks from Redis:", e);
       }
 
-      // 2. If no draft, fetch saved marks from DB
-      if (!marksToLoad) {
+      // 2. If no draft marks, fetch saved marks from DB
+      if (!marksToLoad && mId) {
         const savedMarks = await markingService.getQuestionMarks(mId);
         if (savedMarks && savedMarks.length > 0) {
           // Convert array format to object format for state
@@ -757,7 +848,8 @@ const ExaminerMarking = () => {
         }
       }
 
-      // 3. Apply the loaded marks
+      // 3. Apply the loaded question marks
+      let resolvedMarks = defaultMarks;
       if (marksToLoad) {
         // Ensure default structure is maintained in case draft is partial
         const updated = { ...defaultMarks };
@@ -767,119 +859,157 @@ const ExaminerMarking = () => {
              updated[matchKey] = { ...updated[matchKey], ...marksToLoad[qId] };
           }
         });
+        resolvedMarks = updated;
         setQuestionMarks(updated);
         calculateTotal(updated);
       }
+
+      // 4. Hydrate PDF annotations from server when local sessionStorage is missing or empty
+      let hydratedAnnotations = [];
+      if (scriptId) {
+        let localAnnos = null;
+        try {
+          const rawLocal = sessionStorage.getItem(`annotations_${scriptId}`);
+          if (rawLocal) {
+            const parsedLocal = JSON.parse(rawLocal);
+            if (Array.isArray(parsedLocal)) {
+              localAnnos = parsedLocal;
+            }
+          }
+        } catch (e) {}
+
+        if ((!localAnnos || (localAnnos.length === 0 && Array.isArray(serverAnnotations) && serverAnnotations.length > 0)) && Array.isArray(serverAnnotations)) {
+          hydratedAnnotations = serverAnnotations;
+          sessionStorage.setItem(`annotations_${scriptId}`, JSON.stringify(serverAnnotations));
+          setAnnotations(serverAnnotations);
+          annotatorRef.current?.syncAnnotations?.(serverAnnotations);
+        } else if (Array.isArray(localAnnos)) {
+          hydratedAnnotations = localAnnos;
+          setAnnotations(localAnnos);
+        }
+      }
+
+      lastSavedDraftSigRef.current = JSON.stringify({
+        questionMarks: resolvedMarks,
+        annotations: serverAnnotations ?? hydratedAnnotations,
+      });
     } catch (err) {
       console.error("Failed to load existing question marks:", err);
     }
   };
 
+  // Lazily create a row in Markings ONLY once the examiner actually takes marking action
+  const ensureMarkingSession = async (overrideAllocId = null, overrideRemarks = null) => {
+    if (markingIdRef.current || markingId) {
+      return markingIdRef.current || markingId;
+    }
+    if (isAdmin || isCoordinator || isEffectiveReadOnly) {
+      return null;
+    }
+    if (ensureMarkingPromiseRef.current) {
+      return ensureMarkingPromiseRef.current;
+    }
+
+    const effectiveAllocId = overrideAllocId || allocationId;
+    if (!effectiveAllocId || !examinerId) {
+      return null;
+    }
+
+    const initialRemarks = overrideRemarks !== null ? overrideRemarks : (remarks || '');
+
+    ensureMarkingPromiseRef.current = (async () => {
+      try {
+        const markingResponse = await markingService.createMarking(
+          effectiveAllocId,
+          examinerId,
+          0,
+          initialRemarks
+        );
+        if (markingResponse && markingResponse.id) {
+          markingIdRef.current = markingResponse.id;
+          setMarkingId(markingResponse.id);
+          if (markingResponse.remarks) setRemarks(markingResponse.remarks);
+          if (markingResponse.timePerCopyMinutes) setTimePerCopyMinutes(markingResponse.timePerCopyMinutes);
+          if (typeof markingResponse.activeSecondsSpent === 'number') {
+            serverActiveSecondsRef.current = markingResponse.activeSecondsSpent;
+            setServerActiveSeconds(markingResponse.activeSecondsSpent);
+          }
+          const mStatus = markingResponse.status?.toLowerCase();
+          if (mStatus) {
+            setMarkingStatus(mStatus);
+            if (mStatus === MarkingStatus.SUBMITTED) setSubmitted(true);
+          }
+          return markingResponse.id;
+        }
+        return null;
+      } catch (err) {
+        console.error('Failed to ensure marking session:', err);
+        return null;
+      } finally {
+        ensureMarkingPromiseRef.current = null;
+      }
+    })();
+
+    return ensureMarkingPromiseRef.current;
+  };
+
   const createMarkingSession = async () => {
     try {
-      // 1. For Admin, Coordinator, or Read-Only mode: retrieve existing marking without creating new draft session
-      if (isAdmin || isCoordinator || isEffectiveReadOnly) {
-        if (scriptId) {
-          try {
-            const existingMarking = await markingService.getMarkingByScript(scriptId);
-            if (existingMarking?.id) {
-              setMarkingId(existingMarking.id);
-              if (existingMarking.remarks) setRemarks(existingMarking.remarks);
-              if (existingMarking.timePerCopyMinutes) setTimePerCopyMinutes(existingMarking.timePerCopyMinutes);
-              if (existingMarking.startedAt) setMarkingStartedAt(existingMarking.startedAt);
-              const mStatus = existingMarking.status?.toLowerCase();
-              if (mStatus) {
-                setMarkingStatus(mStatus);
-                if (mStatus === MarkingStatus.SUBMITTED) setSubmitted(true);
-              }
-              return existingMarking.id;
-            }
-          } catch (e) {
-            console.warn("Read-only viewer: no existing marking found.", e);
+      // Retrieve existing marking & allocation timer info without inserting a Markings row on page open
+      if (scriptId) {
+        try {
+          const sessionInfo = await markingService.getScriptSessionInfo(scriptId);
+          if (sessionInfo?.allocationId && !allocationId) {
+            setAllocationId(sessionInfo.allocationId);
           }
+          if (sessionInfo?.timePerCopyMinutes) {
+            setTimePerCopyMinutes(sessionInfo.timePerCopyMinutes);
+          }
+          if (typeof sessionInfo?.activeSecondsSpent === 'number') {
+            serverActiveSecondsRef.current = sessionInfo.activeSecondsSpent;
+            setServerActiveSeconds(sessionInfo.activeSecondsSpent);
+          }
+          if (sessionInfo?.examinerId) {
+            markingExaminerIdRef.current = sessionInfo.examinerId;
+          } else if (examinerId) {
+            markingExaminerIdRef.current = examinerId;
+          }
+          if (sessionInfo?.hasMarking && sessionInfo?.id) {
+            markingIdRef.current = sessionInfo.id;
+            setMarkingId(sessionInfo.id);
+            if (sessionInfo.remarks) setRemarks(sessionInfo.remarks);
+            const mStatus = sessionInfo.status?.toLowerCase();
+            if (mStatus) {
+              setMarkingStatus(mStatus);
+              if (mStatus === MarkingStatus.SUBMITTED) setSubmitted(true);
+            }
+            return sessionInfo.id;
+          }
+        } catch (err) {
+          console.warn('Failed to fetch marking session info:', err);
         }
+      }
+
+      if (isAdmin || isCoordinator || isEffectiveReadOnly) {
         return null;
       }
 
-      let currentAllocId = allocationId;
-      if (!currentAllocId && scriptId) {
+      if (!allocationId && scriptId) {
         try {
           const allocRes = await apiCall(`/allocations/script/${scriptId}`);
           const fetchedAllocId = allocRes?.allocationId || allocRes?.AllocationId;
           if (fetchedAllocId) {
-            currentAllocId = fetchedAllocId;
-            setAllocationId(currentAllocId);
+            setAllocationId(fetchedAllocId);
           }
         } catch (allocErr) {
           console.warn("Failed to fetch script allocation:", allocErr);
         }
       }
 
-      if (!currentAllocId || !examinerId) {
-        setError('Missing allocation or examiner information');
-        return;
-      }
-
-      // Fetch marking status from markings table
-      if (scriptId) {
-        try {
-          const existingMarking = await markingService.getMarkingByScript(scriptId);
-          if (existingMarking?.remarks) {
-            setRemarks(existingMarking.remarks);
-          }
-          if (existingMarking?.status) {
-            const mStatus = existingMarking.status?.toLowerCase();
-            setMarkingStatus(mStatus);
-            if (mStatus === MarkingStatus.SUBMITTED) {
-              setSubmitted(true);
-            }
-          }
-          if (existingMarking?.timePerCopyMinutes) {
-            setTimePerCopyMinutes(existingMarking.timePerCopyMinutes);
-          }
-          if (existingMarking?.startedAt) {
-            setMarkingStartedAt(existingMarking.startedAt);
-          }
-          if (existingMarking?.status?.toLowerCase() === MarkingStatus.SUBMITTED && existingMarking?.id) {
-            setMarkingId(existingMarking.id);
-            return existingMarking.id;
-          }
-        } catch (err) {
-          // No prior marking
-        }
-      }
-
-      // Create a new marking session (or retrieve existing) from markings table
-      const markingResponse = await markingService.createMarking(
-        currentAllocId,
-        examinerId,
-        0, // Initial total marks
-        remarks
-      );
-
-      if (markingResponse && markingResponse.id) {
-        setMarkingId(markingResponse.id);
-        if (markingResponse.remarks) {
-          setRemarks(markingResponse.remarks);
-        }
-        if (markingResponse.timePerCopyMinutes) {
-          setTimePerCopyMinutes(markingResponse.timePerCopyMinutes);
-        }
-        if (markingResponse.startedAt) {
-          setMarkingStartedAt(markingResponse.startedAt);
-        }
-        const mStatus = markingResponse.status?.toLowerCase();
-        if (mStatus) {
-          setMarkingStatus(mStatus);
-          if (mStatus === MarkingStatus.SUBMITTED) {
-            setSubmitted(true);
-          }
-        }
-        return markingResponse.id;
-      }
+      return null;
     } catch (err) {
-      console.error('Failed to create marking session:', err);
-      setError('Failed to create marking session. Please try again.');
+      console.error('Failed to load marking session:', err);
+      setError('Failed to load marking session. Please try again.');
     }
   };
 
@@ -1007,11 +1137,9 @@ const ExaminerMarking = () => {
           setSelectedQuestion((prev) => prev || firstQ.questionId);
         }
 
-        // Create marking session after loading sections
+        // Load session and any saved draft marks & annotations
         const mId = await createMarkingSession();
-        if (mId) {
-          await loadExistingQuestionMarks(mId, marks);
-        }
+        await loadExistingQuestionMarks(mId, marks, markingExaminerIdRef.current || examinerId);
       }
     } catch (err) {
       setError("Failed to fetch paper data. Please check connection.");
@@ -1021,23 +1149,40 @@ const ExaminerMarking = () => {
     }
   };
 
-  const handleAnnotationsChange = (newAnnotations) => {
+  const handleAnnotationsChange = (newAnnotations, { isInitialSync = false } = {}) => {
     setAnnotations(newAnnotations);
+
+    if (
+      !isInitialSync &&
+      !loading &&
+      !isEffectiveReadOnly &&
+      !isAdmin &&
+      !isCoordinator &&
+      !isFaceDetectionBlocked &&
+      newAnnotations.length > 0 &&
+      !markingIdRef.current &&
+      !markingId
+    ) {
+      ensureMarkingSession();
+    }
     
     // SYNC LOGIC: Map marks from annotations back to the question Palette
     setQuestionMarks(prev => {
       const updated = { ...prev };
       
-      // Reset marks for all questions to recalculate from annotations
-      Object.keys(updated).forEach(id => {
-        updated[id] = {
-          ...updated[id],
-          marksAwarded: 0,
-          isAttempted: false,
-          // Preserve skipped status since skipped questions do not render canvas annotations
-          isSkipped: Boolean(prev[id]?.isSkipped),
-        };
-      });
+      // On live canvas edits, reset marks to recalculate cleanly from canvas annotations;
+      // on initial storage hydration, keep DB-loaded right-panel marks intact unless overridden by an annotation.
+      if (!isInitialSync) {
+        Object.keys(updated).forEach(id => {
+          updated[id] = {
+            ...updated[id],
+            marksAwarded: 0,
+            isAttempted: false,
+            // Preserve skipped status since skipped questions do not render canvas annotations
+            isSkipped: Boolean(prev[id]?.isSkipped),
+          };
+        });
+      }
 
       // Sum marks from annotations for each question
       newAnnotations.forEach(anno => {
@@ -1054,11 +1199,14 @@ const ExaminerMarking = () => {
               updated[q.questionId].marksAwarded = 0;
               updated[q.questionId].isAttempted = false;
             } else {
-              // Enforce optional group mutual exclusivity restriction
-              if (anno.marks > 0 && q.optionalGroupCode && q.optionalGroupCode.trim()) {
-                const grp = q.optionalGroupCode.trim().toUpperCase();
+              // Enforce explicit optional group mutual exclusivity restriction (ignore standalone optional markers)
+              const rawGrpCode = q.optionalGroupCode?.trim().toUpperCase();
+              const isExplicitGrp = Boolean(rawGrpCode && rawGrpCode !== '__OPTIONAL__' && !rawGrpCode.endsWith('-OPTIONAL'));
+              if (anno.marks > 0 && isExplicitGrp) {
+                const grp = rawGrpCode;
                 const grpQuestions = (section?.questions || []).filter(sq => sq.optionalGroupCode && sq.optionalGroupCode.trim().toUpperCase() === grp);
-                const maxAllowedInGroup = (section?.maxQuestionsToAttempt > 1 && grpQuestions.length >= section.maxQuestionsToAttempt)
+                const distinctGrpQuestions = new Set(grpQuestions.map(sq => String(sq.questionNo || '').trim().toUpperCase())).size;
+                const maxAllowedInGroup = (section?.maxQuestionsToAttempt > 1 && distinctGrpQuestions >= section.maxQuestionsToAttempt)
                   ? section.maxQuestionsToAttempt
                   : 1;
 
@@ -1200,8 +1348,14 @@ const ExaminerMarking = () => {
     return findQuestionById(target) || findQuestionByLabel(target) || findQuestionByNo(target);
   };
 
+  const isExplicitGroupCode = (code) => {
+    if (!code) return false;
+    const norm = String(code).trim().toUpperCase();
+    return Boolean(norm && norm !== '__OPTIONAL__' && !norm.endsWith('-OPTIONAL'));
+  };
+
   const getConflictingGroupQuestion = (targetQ, marksState = null) => {
-    if (!targetQ || !targetQ.optionalGroupCode || !targetQ.optionalGroupCode.trim()) return null;
+    if (!targetQ || !isExplicitGroupCode(targetQ.optionalGroupCode)) return null;
     const targetGroup = targetQ.optionalGroupCode.trim().toUpperCase();
     
     // Find the section this question belongs to
@@ -1209,7 +1363,8 @@ const ExaminerMarking = () => {
     if (!sec || !sec.questions) return null;
 
     const grpQuestions = sec.questions.filter(sq => sq.optionalGroupCode && sq.optionalGroupCode.trim().toUpperCase() === targetGroup);
-    const maxAllowedInGroup = (sec.maxQuestionsToAttempt > 1 && grpQuestions.length >= sec.maxQuestionsToAttempt)
+    const distinctGrpQuestions = new Set(grpQuestions.map(sq => String(sq.questionNo || '').trim().toUpperCase())).size;
+    const maxAllowedInGroup = (sec.maxQuestionsToAttempt > 1 && distinctGrpQuestions >= sec.maxQuestionsToAttempt)
       ? sec.maxQuestionsToAttempt
       : 1;
 
@@ -1321,18 +1476,96 @@ const ExaminerMarking = () => {
     message.success(`Cleared marks from Question ${cLabel}. Now evaluating Question ${tLabel}.`);
   };
 
+  const buildConflictItems = (questionsList) => {
+    const byQNo = new Map();
+    questionsList.forEach(sq => {
+      const sm = questionMarks[sq.questionId];
+      const isAtt = ((Number(sm?.marksAwarded) > 0) || sm?.isAttempted) && !sm?.isSkipped;
+      if (!isAtt) return;
+      const key = String(sq.questionNo || '').trim().toUpperCase();
+      if (!byQNo.has(key)) {
+        byQNo.set(key, { questionNo: sq.questionNo, parts: [] });
+      }
+      byQNo.get(key).parts.push(sq);
+    });
+    // Include any sibling parts of awarded questions so clearing removes the whole question cleanly
+    const secQs = sections.flatMap(s => s.questions || []);
+    byQNo.forEach((entry, key) => {
+      const allPartsForQ = secQs.filter(sq =>
+        String(sq.questionNo || '').trim().toUpperCase() === key &&
+        (entry.parts[0]?.sectionId === undefined || sq.sectionId === entry.parts[0]?.sectionId)
+      );
+      if (allPartsForQ.length > entry.parts.length) {
+        entry.parts = allPartsForQ;
+      }
+    });
+    return Array.from(byQNo.values());
+  };
+
+  const openAttemptConflictModal = (targetQ) => {
+    if (!targetQ || isEffectiveReadOnly || isFaceDetectionBlocked) return;
+    const sec = sections.find(s => (s.id !== undefined && targetQ.sectionId !== undefined && String(s.id) === String(targetQ.sectionId)) || s.questions?.some(sq => String(sq.questionId) === String(targetQ.questionId)));
+    if (!sec) return;
+
+    const targetQNo = String(targetQ.questionNo || '').trim().toUpperCase();
+
+    // 1. Check explicit group conflict first
+    if (isExplicitGroupCode(targetQ.optionalGroupCode)) {
+      const grp = targetQ.optionalGroupCode.trim().toUpperCase();
+      const grpQuestions = (sec.questions || []).filter(sq => sq.optionalGroupCode && sq.optionalGroupCode.trim().toUpperCase() === grp);
+      const distinctGrpQCount = new Set(grpQuestions.map(sq => String(sq.questionNo || '').trim().toUpperCase())).size;
+      const maxAllowedInGroup = (sec.maxQuestionsToAttempt > 1 && distinctGrpQCount >= sec.maxQuestionsToAttempt)
+        ? sec.maxQuestionsToAttempt
+        : 1;
+      const conflictItems = buildConflictItems(
+        grpQuestions.filter(sq => String(sq.questionNo || '').trim().toUpperCase() !== targetQNo)
+      );
+      if (conflictItems.length >= maxAllowedInGroup) {
+        setGroupSwitchModal({
+          targetQuestion: targetQ,
+          conflictingQuestion: conflictItems[0]?.parts?.[0],
+          conflictingParts: conflictItems[0]?.parts,
+          conflictItems,
+          limitCount: maxAllowedInGroup,
+          groupCode: targetQ.optionalGroupCode.trim(),
+          sectionName: sec.name,
+          isSectionLimit: false
+        });
+        return;
+      }
+    }
+
+    // 2. Check section max attempt limit (e.g. 3 out of 5)
+    if (sec.maxQuestionsToAttempt && sec.maxQuestionsToAttempt > 0) {
+      const conflictItems = buildConflictItems(
+        (sec.questions || []).filter(sq => String(sq.questionNo || '').trim().toUpperCase() !== targetQNo)
+      );
+      if (conflictItems.length >= sec.maxQuestionsToAttempt) {
+        setGroupSwitchModal({
+          targetQuestion: targetQ,
+          conflictingQuestion: conflictItems[0]?.parts?.[0],
+          conflictingParts: conflictItems[0]?.parts,
+          conflictItems,
+          limitCount: sec.maxQuestionsToAttempt,
+          sectionName: sec.name,
+          isSectionLimit: true
+        });
+      }
+    }
+  };
+
   const handleOpenGroupSwitch = (modalInfo) => {
     if (!modalInfo) return;
-    const { targetQuestion, conflictingQuestion } = modalInfo;
-    const sec = sections.find(s => (s.id !== undefined && targetQuestion?.sectionId !== undefined && String(s.id) === String(targetQuestion.sectionId)) || s.questions?.some(sq => String(sq.questionId) === String(targetQuestion?.questionId)));
-    const conflictingQNo = String(conflictingQuestion?.questionNo || '').trim().toUpperCase();
-    const conflictingParts = (sec?.questions || []).filter(sq => 
-      String(sq.questionNo || '').trim().toUpperCase() === conflictingQNo
-    );
-    setGroupSwitchModal({
-      ...modalInfo,
-      conflictingParts: conflictingParts.length > 0 ? conflictingParts : [conflictingQuestion]
-    });
+    if (modalInfo.isSectionLimit && modalInfo.targetQuestion) {
+      openAttemptConflictModal(modalInfo.targetQuestion);
+      return;
+    }
+    const { targetQuestion } = modalInfo;
+    if (targetQuestion) {
+      openAttemptConflictModal(targetQuestion);
+      return;
+    }
+    setGroupSwitchModal(modalInfo);
   };
 
   const calculateTotal = (marks) => {
@@ -1385,11 +1618,12 @@ const ExaminerMarking = () => {
       setTimeout(() => setError(''), 4000);
     }
 
-    // Check optional group mutual exclusivity
-    if (question.optionalGroupCode && question.optionalGroupCode.trim() && numValue > 0) {
+    // Check optional group mutual exclusivity (ignore standalone optional markers)
+    if (isExplicitGroupCode(question.optionalGroupCode) && numValue > 0) {
       const grp = question.optionalGroupCode.trim().toUpperCase();
       const grpQuestions = (section?.questions || []).filter(sq => sq.optionalGroupCode && sq.optionalGroupCode.trim().toUpperCase() === grp);
-      const maxAllowedInGroup = (section?.maxQuestionsToAttempt > 1 && grpQuestions.length >= section.maxQuestionsToAttempt)
+      const distinctGrpQuestions = new Set(grpQuestions.map(sq => String(sq.questionNo || '').trim().toUpperCase())).size;
+      const maxAllowedInGroup = (section?.maxQuestionsToAttempt > 1 && distinctGrpQuestions >= section.maxQuestionsToAttempt)
         ? section.maxQuestionsToAttempt
         : 1;
 
@@ -1453,8 +1687,14 @@ const ExaminerMarking = () => {
         if (saved) {
           try {
             const parsed = JSON.parse(saved);
+            const qLabel = question.part ? `${question.questionNo}${question.part}` : String(question.questionNo);
             const updatedAnnos = parsed.map(anno => {
-              if (String(anno.questionId) === String(question.questionNo) && (anno.marks !== undefined || anno.isSkipped)) {
+              const isMatch = (
+                (question.questionId && anno.questionMasterId === question.questionId) ||
+                String(anno.questionId || '').toLowerCase() === qLabel.toLowerCase() ||
+                (!question.part && String(anno.questionId || '') === String(question.questionNo))
+              );
+              if (isMatch && (anno.marks !== undefined || anno.isSkipped)) {
                 return {
                   ...anno,
                   marks: numValue,
@@ -1466,9 +1706,10 @@ const ExaminerMarking = () => {
               return anno;
             });
             sessionStorage.setItem(`annotations_${scriptId}`, JSON.stringify(updatedAnnos));
+            setAnnotations(updatedAnnos);
             
             // Trigger instant sync to redraw the canvas
-            annotatorRef.current?.syncAnnotations();
+            annotatorRef.current?.syncAnnotations(updatedAnnos);
           } catch (e) {
             console.error("Error syncing right panel change with annotations:", e);
           }
@@ -1643,29 +1884,99 @@ const ExaminerMarking = () => {
     }
   };
 
+  const getPendingSectionRequirements = (sectionsList, marksMap) => {
+    const requirements = [];
+
+    (sectionsList || []).forEach(sec => {
+      const secQuestions = sec.questions || [];
+      const attemptedQuestionsSet = new Set();
+      secQuestions.forEach(q => {
+        const m = marksMap[q.questionId];
+        if (m && (m.isAttempted || Number(m.marksAwarded) > 0) && !m.isSkipped) {
+          attemptedQuestionsSet.add(String(q.questionNo || '').trim().toUpperCase());
+        }
+      });
+      const attemptedCount = attemptedQuestionsSet.size;
+      const isUnreviewed = (q) => {
+        const m = marksMap[q.questionId];
+        if (!m) return true;
+        return !m.isAttempted && !(Number(m.marksAwarded) > 0) && !m.isSkipped;
+      };
+      const formatQLabel = (q) => `Q${q.questionNo}${q.part ? ` (${q.part})` : ''}`;
+
+      if (sec.maxQuestionsToAttempt > 0) {
+        if (attemptedCount >= sec.maxQuestionsToAttempt) {
+          // Even when distinct question attempts meet MaxQuestionsToAttempt,
+          // ensure all sibling parts of any already-attempted question are reviewed (graded or skipped).
+          const unreviewedStartedParts = secQuestions.filter(q => {
+            const normNo = String(q.questionNo || '').trim().toUpperCase();
+            return attemptedQuestionsSet.has(normNo) && isUnreviewed(q);
+          });
+          if (unreviewedStartedParts.length > 0) {
+            requirements.push(
+              `${sec.name}: ungraded part(s) remaining (${unreviewedStartedParts.map(formatQLabel).join(', ')})`
+            );
+          }
+          return;
+        }
+
+        const unreviewedQuestions = secQuestions.filter(isUnreviewed);
+        if (unreviewedQuestions.length > 0) {
+          requirements.push(
+            `${sec.name}: ${attemptedCount}/${sec.maxQuestionsToAttempt} attempted (${unreviewedQuestions.map(formatQLabel).join(', ')} pending)`
+          );
+        }
+      } else {
+        const unreviewedQuestions = secQuestions
+          .filter(q => {
+            const normNo = String(q.questionNo || '').trim().toUpperCase();
+            return !q.isOptional || attemptedQuestionsSet.has(normNo);
+          })
+          .filter(isUnreviewed);
+
+        if (unreviewedQuestions.length > 0) {
+          requirements.push(
+            `${sec.name} pending: ${unreviewedQuestions.map(formatQLabel).join(', ')}`
+          );
+        }
+      }
+    });
+
+    return requirements;
+  };
+
   const buildQuestionMarksPayload = () => {
+    const sectionAttemptedMap = new Map();
+    sections.forEach(sec => {
+      const attemptedNos = new Set();
+      if (sec.maxQuestionsToAttempt > 0) {
+        (sec.questions || []).forEach(q => {
+          const m = questionMarks[q.questionId];
+          if (m && (m.isAttempted || Number(m.marksAwarded) > 0) && !m.isSkipped) {
+            attemptedNos.add(String(q.questionNo || '').trim().toUpperCase());
+          }
+        });
+      }
+      sectionAttemptedMap.set(sec.id, {
+        limitReached: sec.maxQuestionsToAttempt > 0 && attemptedNos.size >= sec.maxQuestionsToAttempt,
+        attemptedNos
+      });
+    });
+
     return Object.entries(questionMarks).map(([qId, mark]) => {
       const questionId = parseInt(qId);
       const question = findQuestionById(questionId);
-      const section = question ? sections.find(s => s.id === question.sectionId) : null;
-      
-      // Check if this section has a maximum attempt limit and we have reached it
-      let limitReached = false;
-      if (section && section.maxQuestionsToAttempt > 0) {
-        const attemptedQuestionNos = new Set();
-        (section.questions || []).forEach(q => {
-          const m = questionMarks[q.questionId];
-          if (m && (m.isAttempted || Number(m.marksAwarded) > 0) && !m.isSkipped) {
-            attemptedQuestionNos.add(String(q.questionNo));
-          }
-        });
-        
-        limitReached = attemptedQuestionNos.size >= section.maxQuestionsToAttempt;
-      }
+      const sectionLimit = question ? sectionAttemptedMap.get(question.sectionId) : null;
+      const limitReached = Boolean(sectionLimit?.limitReached);
+      const normQNo = question?.questionNo !== undefined
+        ? String(question.questionNo).trim().toUpperCase()
+        : '';
+      const isPartOfAttemptedQuestion = Boolean(normQNo && sectionLimit?.attemptedNos?.has(normQNo));
 
-      const isAttempted = mark.isAttempted || mark.marksAwarded > 0;
-      // Auto skip if the question is unattempted AND the section's maximum attempt limit is reached
-      const isSkipped = mark.isSkipped || (!isAttempted && limitReached);
+      const isAttempted = Boolean(mark.isAttempted || Number(mark.marksAwarded) > 0);
+      // Auto-skip untouched distinct question numbers once the section attempt limit is reached,
+      // but never silently mark ungraded sub-parts of an already-attempted question as skipped.
+      const isSkipped = Boolean(mark.isSkipped) || (!isAttempted && limitReached && !isPartOfAttemptedQuestion);
 
       return {
         questionMasterId: questionId,
@@ -1686,12 +1997,51 @@ const ExaminerMarking = () => {
     setTimeout(() => setSaveStatus(null), 3500);
   };
 
-  // Auto-save draft marks (only for active examiner in editable mode and verified proctoring)
+  // Auto-save draft marks and PDF annotations when changed from last persisted state
   useEffect(() => {
-    if (!loading && !isEffectiveReadOnly && !isFaceDetectionBlocked && !isAdmin && !isCoordinator && Object.keys(questionMarks).length > 0) {
+    const hasAnyAction =
+      Object.values(questionMarks).some(
+        (m) => m && (m.isAttempted || Number(m.marksAwarded) > 0 || m.isSkipped || (m.remarks && m.remarks.trim() !== ''))
+      ) ||
+      annotations.length > 0 ||
+      (remarks && remarks.trim() !== '');
+
+    const currentSig = JSON.stringify({ questionMarks, annotations });
+    const hasChangesSinceLoad =
+      lastSavedDraftSigRef.current === null
+        ? hasAnyAction
+        : currentSig !== lastSavedDraftSigRef.current;
+
+    const canAutoSave =
+      !loading &&
+      !isEffectiveReadOnly &&
+      !isFaceDetectionBlocked &&
+      !isAdmin &&
+      !isCoordinator &&
+      (hasAnyAction || hasChangesSinceLoad) &&
+      hasChangesSinceLoad &&
+      Object.keys(questionMarks).length > 0;
+
+    latestDraftStateRef.current = {
+      questionMarks,
+      annotations,
+      scriptId,
+      examinerId,
+      canSave: canAutoSave,
+      dirty: canAutoSave,
+      sig: currentSig,
+    };
+
+    if (canAutoSave) {
       const timer = setTimeout(async () => {
         try {
-          await markingService.saveDraftMarks(scriptId, examinerId, questionMarks);
+          const res = await markingService.saveDraftMarks(scriptId, examinerId, questionMarks, annotations);
+          lastSavedDraftSigRef.current = currentSig;
+          latestDraftStateRef.current.dirty = false;
+          if (res?.markingId && !markingIdRef.current) {
+            markingIdRef.current = res.markingId;
+            setMarkingId(res.markingId);
+          }
         } catch (err) {
           console.warn("Failed to auto-save draft marks:", err);
         }
@@ -1699,7 +2049,42 @@ const ExaminerMarking = () => {
 
       return () => clearTimeout(timer);
     }
-  }, [questionMarks, loading, submitted, scriptId, examinerId, isEffectiveReadOnly, isFaceDetectionBlocked, isAdmin, isCoordinator]);
+  }, [questionMarks, annotations, remarks, loading, submitted, scriptId, examinerId, isEffectiveReadOnly, isFaceDetectionBlocked, isAdmin, isCoordinator]);
+
+  // Flush pending draft marks & annotations if user closes or hides tab before debounce completes
+  useEffect(() => {
+    const flushPendingDraft = () => {
+      const draftState = latestDraftStateRef.current;
+      if (!draftState?.dirty || !draftState?.canSave || !draftState?.scriptId || !draftState?.examinerId) {
+        return;
+      }
+      draftState.dirty = false;
+      lastSavedDraftSigRef.current = draftState.sig;
+      markingService
+        .saveDraftMarks(
+          draftState.scriptId,
+          draftState.examinerId,
+          draftState.questionMarks,
+          draftState.annotations,
+          true
+        )
+        .catch(() => {});
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.hidden) {
+        flushPendingDraft();
+      }
+    };
+
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    window.addEventListener('pagehide', flushPendingDraft);
+
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.removeEventListener('pagehide', flushPendingDraft);
+    };
+  }, []);
 
   const handleSaveMarks = async () => {
     if (isEffectiveReadOnly || isAdmin || isCoordinator) {
@@ -1710,25 +2095,39 @@ const ExaminerMarking = () => {
       showStatus("warning", "Camera and face verification must be active to save draft marks.");
       return;
     }
-    if (!markingId) {
-      showStatus("error", "No active marking session. Cannot persist marks.");
-      return;
-    }
     try {
       setSaving(true);
-      
+
+      const activeMarkingId = markingIdRef.current || markingId || (await ensureMarkingSession());
+      if (!activeMarkingId) {
+        showStatus("error", "No active marking session. Cannot persist marks.");
+        return;
+      }
+
+      // Sync active evaluation seconds before saving draft
+      await flushActiveMarkingTime();
+
+      const latestAnnotations = annotatorRef.current?.getAnnotations
+        ? annotatorRef.current.getAnnotations()
+        : annotations;
+
+      // Persist both draft marks and canvas annotations cleanly to Redis/disk cache
+      await markingService.saveDraftMarks(scriptId, examinerId, questionMarks, latestAnnotations);
+      lastSavedDraftSigRef.current = JSON.stringify({ questionMarks, annotations: latestAnnotations });
+      latestDraftStateRef.current.dirty = false;
+
       // Compile evaluated PDF copy with annotations intact and upload
       let evaluatedUrl = "";
       if (annotatorRef.current?.generateEvaluatedPdf) {
-        evaluatedUrl = await annotatorRef.current.generateEvaluatedPdf(markingId);
+        evaluatedUrl = await annotatorRef.current.generateEvaluatedPdf(activeMarkingId);
       }
 
       // Persist draft total, remarks and evaluated copy path
-      await markingService.updateMarking(markingId, totalObtained, remarks, evaluatedUrl);
+      await markingService.updateMarking(activeMarkingId, totalObtained, remarks, evaluatedUrl);
       
       const payload = buildQuestionMarksPayload();
-      await markingService.saveQuestionMarks(markingId, payload);
-      showStatus("success", "Draft saved — marks & evaluated PDF stored with draft status.");
+      await markingService.saveQuestionMarks(activeMarkingId, payload);
+      showStatus("success", "Draft saved — marks, annotations & evaluated PDF stored with draft status.");
     } catch (err) {
       showStatus("error", "Error saving marks: " + (err?.message || err));
     } finally {
@@ -1769,53 +2168,8 @@ const ExaminerMarking = () => {
       }
     }
 
-    // Section-wise question attempt check considering MaxQuestionsToAttempt
-    const pendingSectionRequirements = [];
-
-    sections.forEach(sec => {
-      const secQuestions = sec.questions || [];
-      const attemptedQuestionsSet = new Set();
-      secQuestions.forEach(q => {
-        const m = questionMarks[q.questionId];
-        if (m && (m.isAttempted || (Number(m.marksAwarded) > 0)) && !m.isSkipped) {
-          attemptedQuestionsSet.add(String(q.questionNo));
-        }
-      });
-      const attemptedCount = attemptedQuestionsSet.size;
-
-      if (sec.maxQuestionsToAttempt > 0) {
-        // If candidate attempted maxQuestionsToAttempt (e.g. 3 in Section C), section is satisfied!
-        if (attemptedCount >= sec.maxQuestionsToAttempt) {
-          return;
-        }
-
-        const unreviewedQuestions = secQuestions.filter(q => {
-          const m = questionMarks[q.questionId];
-          if (!m) return true;
-          return !m.isAttempted && !(m.marksAwarded > 0) && !m.isSkipped;
-        });
-
-        if (unreviewedQuestions.length > 0) {
-          pendingSectionRequirements.push(
-            `${sec.name} (${attemptedCount}/${sec.maxQuestionsToAttempt} attempted, pending: ${unreviewedQuestions.map(q => `Q${q.questionNo}${q.part ? ` (${q.part})` : ''}`).join(', ')})`
-          );
-        }
-      } else {
-        const unreviewedQuestions = secQuestions
-          .filter(q => !q.isOptional)
-          .filter(q => {
-            const m = questionMarks[q.questionId];
-            if (!m) return true;
-            return !m.isAttempted && !(m.marksAwarded > 0) && !m.isSkipped;
-          });
-
-        if (unreviewedQuestions.length > 0) {
-          pendingSectionRequirements.push(
-            `${sec.name} pending: ${unreviewedQuestions.map(q => `Q${q.questionNo}${q.part ? ` (${q.part})` : ''}`).join(', ')}`
-          );
-        }
-      }
-    });
+    // Section-wise question attempt & sub-part completeness check
+    const pendingSectionRequirements = getPendingSectionRequirements(sections, questionMarks);
 
     if (pendingSectionRequirements.length > 0) {
       showStatus(
@@ -1825,35 +2179,46 @@ const ExaminerMarking = () => {
       return;
     }
 
-    if (!markingId) {
-      showStatus('error', 'No active marking session. Cannot submit.');
-      return;
-    }
- 
     try {
       setSaving(true);
-      
+
+      const activeMarkingId = markingIdRef.current || markingId || (await ensureMarkingSession());
+      if (!activeMarkingId) {
+        showStatus('error', 'No active marking session. Cannot submit.');
+        return;
+      }
+
+      // Flush final active evaluation seconds before submission check
+      await flushActiveMarkingTime();
+
+      const latestAnnotations = annotatorRef.current?.getAnnotations
+        ? annotatorRef.current.getAnnotations()
+        : annotations;
+      await markingService.saveDraftMarks(scriptId, examinerId, questionMarks, latestAnnotations).catch(() => {});
+      lastSavedDraftSigRef.current = JSON.stringify({ questionMarks, annotations: latestAnnotations });
+      latestDraftStateRef.current.dirty = false;
+
       // Compile evaluated PDF copy with annotations intact and upload
       let evaluatedUrl = '';
       if (annotatorRef.current?.generateEvaluatedPdf) {
-        evaluatedUrl = await annotatorRef.current.generateEvaluatedPdf(markingId);
+        evaluatedUrl = await annotatorRef.current.generateEvaluatedPdf(activeMarkingId);
       }
 
       // Persist final marks, remarks, and evaluated copy path
-      await markingService.updateMarking(markingId, totalObtained, remarks, evaluatedUrl);
+      await markingService.updateMarking(activeMarkingId, totalObtained, remarks, evaluatedUrl);
 
       // Save question marks
       const payload = buildQuestionMarksPayload();
-      await markingService.saveQuestionMarks(markingId, payload);
+      await markingService.saveQuestionMarks(activeMarkingId, payload);
       
       // Submit the marking
-      await markingService.submitMarking(markingId);
+      await markingService.submitMarking(activeMarkingId);
       setSubmitted(true);
       setMarkingStatus(MarkingStatus.SUBMITTED);
       
       // Refresh updated marking status from markings table
       try {
-        const updatedMarking = await markingService.getMarking(markingId);
+        const updatedMarking = await markingService.getMarking(activeMarkingId);
         if (updatedMarking?.status) {
           const status = updatedMarking.status?.toLowerCase();
           setMarkingStatus(status);
@@ -1887,53 +2252,8 @@ const ExaminerMarking = () => {
   // All pages (except page 1) must have at least one annotation
   const allPagesAnnotated = totalAnnotatorPages <= 1 || unmarkedPageNumbers.length === 0;
 
-  // Section-wise attempt validation considering MaxQuestionsToAttempt
-  const pendingSectionRequirements = [];
-
-  sections.forEach(sec => {
-    const secQuestions = sec.questions || [];
-    const attemptedQuestionsSet = new Set();
-    secQuestions.forEach(q => {
-      const m = questionMarks[q.questionId];
-      if (m && (m.isAttempted || (Number(m.marksAwarded) > 0)) && !m.isSkipped) {
-        attemptedQuestionsSet.add(String(q.questionNo));
-      }
-    });
-    const attemptedCount = attemptedQuestionsSet.size;
-
-    if (sec.maxQuestionsToAttempt > 0) {
-      // If candidate attempted maxQuestionsToAttempt (e.g. 3 in Section C), section is complete!
-      if (attemptedCount >= sec.maxQuestionsToAttempt) {
-        return;
-      }
-
-      const unreviewedQuestions = secQuestions.filter(q => {
-        const m = questionMarks[q.questionId];
-        if (!m) return true;
-        return !m.isAttempted && !(m.marksAwarded > 0) && !m.isSkipped;
-      });
-
-      if (unreviewedQuestions.length > 0) {
-        pendingSectionRequirements.push(
-          `${sec.name}: ${attemptedCount}/${sec.maxQuestionsToAttempt} attempted (${unreviewedQuestions.map(q => `Q${q.questionNo}${q.part ? ` (${q.part})` : ''}`).join(', ')} pending)`
-        );
-      }
-    } else {
-      const unreviewedQuestions = secQuestions
-        .filter(q => !q.isOptional)
-        .filter(q => {
-          const m = questionMarks[q.questionId];
-          if (!m) return true;
-          return !m.isAttempted && !(m.marksAwarded > 0) && !m.isSkipped;
-        });
-
-      if (unreviewedQuestions.length > 0) {
-        pendingSectionRequirements.push(
-          `${sec.name} pending: ${unreviewedQuestions.map(q => `Q${q.questionNo}${q.part ? ` (${q.part})` : ''}`).join(', ')}`
-        );
-      }
-    }
-  });
+  // Section-wise attempt & sub-part completeness validation
+  const pendingSectionRequirements = getPendingSectionRequirements(sections, questionMarks);
 
   const allSectionsSatisfied = pendingSectionRequirements.length === 0;
 
@@ -2072,6 +2392,7 @@ const ExaminerMarking = () => {
               showAnnotationTools={!isMarkingSubmitted && !isFaceDetectionBlocked}
               canAttemptQuestion={canAttemptQuestion}
               getQuestionBlockedReason={getQuestionBlockedReason}
+              onAttemptConflict={openAttemptConflictModal}
               questionMarks={questionMarks}
               onSetQuestionSkipped={handleSetQuestionSkipped}
               onToggleQp={() => {
@@ -2135,9 +2456,21 @@ const ExaminerMarking = () => {
         remarks={remarks}
         readOnly={isEffectiveReadOnly || isFaceDetectionBlocked}
         onClose={() => setShowRemarksModal(false)}
-        onSave={(newRemarks) => {
+        onSave={async (newRemarks) => {
           if (isEffectiveReadOnly || isFaceDetectionBlocked) return;
           setRemarks(newRemarks);
+          if (newRemarks && newRemarks.trim() !== '') {
+            const existingId = markingIdRef.current || markingId;
+            if (!existingId) {
+              await ensureMarkingSession(null, newRemarks);
+            } else {
+              try {
+                await markingService.updateMarking(existingId, totalObtained, newRemarks, '');
+              } catch (e) {
+                console.warn('Failed to persist remarks draft:', e);
+              }
+            }
+          }
         }}
       />
 

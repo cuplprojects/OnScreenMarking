@@ -169,9 +169,11 @@ export default function SubjectManagement() {
 
   const handleSuccess = (msg, res) => {
     message.success(msg);
-    const newSubjectId = res?.subjectId || res?.data?.subjectId || res?.subject?.subjectId || res?.id || res?.data?.id || editingId;
-    if (newSubjectId) {
-      setHighlightedSubjectId(Number(newSubjectId));
+    if (!editingId) {
+      const newSubjectId = res?.subjectId || res?.data?.subjectId || res?.subject?.subjectId || res?.id || res?.data?.id;
+      if (newSubjectId) {
+        setHighlightedSubjectId(Number(newSubjectId));
+      }
     }
     refresh();
   };

@@ -7,7 +7,13 @@ import message from '../services/messageService';
 // Set up PDF.js worker
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfjsWorker;
 
-const PDFAnnotator = forwardRef(({ onAnnotationsChange, currentQuestion, currentQuestionId, onNextQuestion, onSelectQuestion, maxMarks, sections = [], pdfUrl, scriptId, examinerId, readOnly, showAnnotationTools = true, onToggleQp, isQpOpen, onTotalPagesChange, canAttemptQuestion, getQuestionBlockedReason, questionMarks = {}, onSetQuestionSkipped }, ref) => {
+const isStandaloneOptionalCode = (code) => {
+  if (!code) return true;
+  const norm = String(code).trim().toUpperCase();
+  return !norm || norm === '__OPTIONAL__' || norm.endsWith('-OPTIONAL');
+};
+
+const PDFAnnotator = forwardRef(({ onAnnotationsChange, currentQuestion, currentQuestionId, onNextQuestion, onSelectQuestion, maxMarks, sections = [], pdfUrl, scriptId, examinerId, readOnly, showAnnotationTools = true, onToggleQp, isQpOpen, onTotalPagesChange, canAttemptQuestion, getQuestionBlockedReason, questionMarks = {}, onSetQuestionSkipped, onAttemptConflict }, ref) => {
   const canvasRef = useRef(null);
   const canvasContainerRef = useRef(null);
   const panStateRef = useRef({ isPanning: false, startX: 0, startY: 0, scrollLeft: 0, scrollTop: 0 });
@@ -279,6 +285,7 @@ const PDFAnnotator = forwardRef(({ onAnnotationsChange, currentQuestion, current
       }
     },
     getTotalPages: () => pdfPages.length,
+    getAnnotations: () => annotations,
     navigateToQuestionPage: (target) => {
       setShowMarkPopup(false);
       setPendingAnno(null);
@@ -385,7 +392,13 @@ const PDFAnnotator = forwardRef(({ onAnnotationsChange, currentQuestion, current
       setMarkInput('');
       setIsSkipped(false);
     },
-    syncAnnotations: () => {
+    syncAnnotations: (externalAnnotations = null) => {
+      if (Array.isArray(externalAnnotations)) {
+        const cleaned = cleanAndDeduplicateAnnotations(externalAnnotations);
+        setAnnotations(cleaned);
+        saveAnnotationsToStorage(cleaned);
+        return;
+      }
       if (scriptId) {
         const saved = sessionStorage.getItem(`annotations_${scriptId}`);
         if (saved) {
@@ -492,7 +505,7 @@ const PDFAnnotator = forwardRef(({ onAnnotationsChange, currentQuestion, current
           const cleaned = cleanAndDeduplicateAnnotations(parsed);
           setAnnotations(cleaned);
           saveAnnotationsToStorage(cleaned);
-          onAnnotationsChange?.(cleaned);
+          onAnnotationsChange?.(cleaned, { isInitialSync: true });
         } catch (e) {
           console.error("Failed to parse annotations from sessionStorage:", e);
         }
@@ -1405,9 +1418,13 @@ const PDFAnnotator = forwardRef(({ onAnnotationsChange, currentQuestion, current
       (a.marks !== undefined || a.isSkipped)
     );
 
-    // If active question cannot be attempted (e.g. optional group or section attempt limit is exhausted) and has no existing marks,
-    // automatically find the next eligible question that can be attempted
+    // If active question cannot be attempted (e.g. optional group or section attempt limit is reached),
+    // prompt the examiner with the Clear-to-Switch modal directly
     if (!existing && activeQ && canAttemptQuestion && !canAttemptQuestion(activeQ)) {
+      if (onAttemptConflict) {
+        onAttemptConflict(activeQ);
+        return;
+      }
       const allQuestions = sections.flatMap(s => s.questions || []);
       const curIdx = allQuestions.findIndex(q => q.questionId === activeQ.questionId);
       let nextEligible = null;
@@ -1599,8 +1616,14 @@ const PDFAnnotator = forwardRef(({ onAnnotationsChange, currentQuestion, current
       const target = pendingAnno.questionMasterId || pendingAnno.questionId;
       const qObj = resolveQuestion(target);
       if (finalMark > 0 && canAttemptQuestion && !canAttemptQuestion(qObj || pendingAnno.questionId)) {
-        const reason = getQuestionBlockedReason ? getQuestionBlockedReason(qObj || pendingAnno.questionId) : "Cannot attempt this question.";
-        message.warning(reason);
+        if (onAttemptConflict && qObj) {
+          setShowMarkPopup(false);
+          setPendingAnno(null);
+          onAttemptConflict(qObj);
+        } else {
+          const reason = getQuestionBlockedReason ? getQuestionBlockedReason(qObj || pendingAnno.questionId) : "Cannot attempt this question.";
+          message.warning(reason);
+        }
         return;
       }
       const finalAnno = { 
@@ -1659,8 +1682,14 @@ const PDFAnnotator = forwardRef(({ onAnnotationsChange, currentQuestion, current
       }
       const finalMark = parseFloat(markInput);
       if (finalMark > 0 && canAttemptQuestion && !canAttemptQuestion(currentQ || pendingAnno.questionId)) {
-        const reason = getQuestionBlockedReason ? getQuestionBlockedReason(currentQ || pendingAnno.questionId) : "Cannot attempt this question.";
-        message.warning(reason);
+        if (onAttemptConflict && currentQ) {
+          setShowMarkPopup(false);
+          setPendingAnno(null);
+          onAttemptConflict(currentQ);
+        } else {
+          const reason = getQuestionBlockedReason ? getQuestionBlockedReason(currentQ || pendingAnno.questionId) : "Cannot attempt this question.";
+          message.warning(reason);
+        }
         return;
       }
       finalAnnoToCommit = {
@@ -2500,9 +2529,25 @@ const PDFAnnotator = forwardRef(({ onAnnotationsChange, currentQuestion, current
             {!isSkipped && (
               <div className="p-3 max-h-48 overflow-y-auto">
                 {canAttemptQuestion && !canAttemptQuestion(pendingAnno?.questionMasterId ? resolveQuestion(pendingAnno?.questionMasterId) : pendingAnno?.questionId) && (
-                  <div className="mb-2 p-2 bg-amber-50 border border-amber-200 rounded text-[11px] text-amber-800 font-medium flex items-start gap-1.5">
-                    <AlertTriangle size={13} className="text-amber-600 shrink-0 mt-0.5" />
-                    <span>{getQuestionBlockedReason ? getQuestionBlockedReason(pendingAnno?.questionMasterId ? resolveQuestion(pendingAnno?.questionMasterId) : pendingAnno?.questionId) : "Maximum attempt limit reached for this section. You can mark this question as skipped."}</span>
+                  <div className="mb-2 p-2 bg-amber-50 border border-amber-200 rounded text-[11px] text-amber-800 font-medium flex flex-col gap-1.5">
+                    <div className="flex items-start gap-1.5">
+                      <AlertTriangle size={13} className="text-amber-600 shrink-0 mt-0.5" />
+                      <span>{getQuestionBlockedReason ? getQuestionBlockedReason(pendingAnno?.questionMasterId ? resolveQuestion(pendingAnno?.questionMasterId) : pendingAnno?.questionId) : "Maximum attempt limit reached for this section. You can mark this question as skipped."}</span>
+                    </div>
+                    {onAttemptConflict && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const qBlocked = pendingAnno?.questionMasterId ? resolveQuestion(pendingAnno?.questionMasterId) : resolveQuestion(pendingAnno?.questionId);
+                          setShowMarkPopup(false);
+                          setPendingAnno(null);
+                          if (qBlocked) onAttemptConflict(qBlocked);
+                        }}
+                        className="self-start px-2.5 py-1 bg-amber-600 hover:bg-amber-700 text-white rounded text-[10px] font-bold transition-colors cursor-pointer"
+                      >
+                        Choose Question to Clear
+                      </button>
+                    )}
                   </div>
                 )}
                 <div className="grid grid-cols-4 gap-1">

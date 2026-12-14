@@ -221,8 +221,7 @@ export default function ScriptAllocation({ isTab = false }) {
         const hasQp = !!p.questionPaperPdfUrl && p.questionPaperPdfUrl.trim() !== '';
         const hasSections = !!(p.isSectionConfigured || p.isSectionsConfigured || (p.batchId && p.batchId > 0));
         const hasExaminers = (p.expertsCount || 0) > 0 || (p.assignedExaminers && p.assignedExaminers.length > 0) || !!p.isExaminerAssigned;
-        const hasCatchNo = !!p.catchNo && p.catchNo.trim() !== '';
-        return hasQp && hasSections && hasExaminers && hasCatchNo;
+        return hasQp && hasSections && hasExaminers;
       };
 
       // 1. Try papers/dashboard-stats with forAllocation=true
@@ -237,7 +236,9 @@ export default function ScriptAllocation({ isTab = false }) {
           return {
             ...res,
             items: filteredItems,
-            totalCount: res.totalCount !== undefined ? res.totalCount : filteredItems.length
+            totalCount: filteredItems.length < res.items.length
+              ? filteredItems.length
+              : (res.totalCount !== undefined ? res.totalCount : filteredItems.length)
           };
         }
       } catch (e) {

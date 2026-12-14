@@ -227,7 +227,7 @@ namespace API.Controllers
 
                             decimal questionMarks = q.Marks > 0 ? q.Marks : qMarks;
                             bool isOptional = !string.IsNullOrEmpty(q.Group);
-                            string? groupCode = q.Group;
+                            string? groupCode = IsStandaloneOptionalMarker(q.Group, m.Name) ? null : q.Group;
 
                             return new
                             {
@@ -297,6 +297,26 @@ namespace API.Controllers
             }
         }
 
+        private static bool IsStandaloneOptionalMarker(string? groupCode, string? sectionName = null)
+        {
+            if (string.IsNullOrWhiteSpace(groupCode)) return false;
+            var trimmed = groupCode.Trim();
+            if (trimmed.Equals("__OPTIONAL__", StringComparison.OrdinalIgnoreCase)) return true;
+            if (!string.IsNullOrWhiteSpace(sectionName) &&
+                trimmed.Equals($"{sectionName.Trim()}-Optional", StringComparison.OrdinalIgnoreCase))
+                return true;
+            return trimmed.EndsWith("-Optional", StringComparison.OrdinalIgnoreCase);
+        }
+
+        private static string? ResolveStoredGroup(bool isOptional, string? optionalGroupCode, string? sectionName = null)
+        {
+            if (!string.IsNullOrWhiteSpace(optionalGroupCode) && !IsStandaloneOptionalMarker(optionalGroupCode, sectionName))
+                return optionalGroupCode.Trim();
+            if (isOptional)
+                return "__OPTIONAL__";
+            return null;
+        }
+
         private static decimal CalculateEffectiveSectionMarks(SectionMasterDto dto)
         {
             if (dto.Questions == null || !dto.Questions.Any())
@@ -314,7 +334,7 @@ namespace API.Controllers
                 decimal marks = q.Marks;
                 string groupCode = (q.OptionalGroupCode ?? string.Empty).Trim();
 
-                if (!string.IsNullOrEmpty(groupCode))
+                if (!string.IsNullOrEmpty(groupCode) && !IsStandaloneOptionalMarker(groupCode, dto.Name))
                 {
                     if (!groupedByCode.TryGetValue(groupCode, out var qMap))
                     {
@@ -323,7 +343,7 @@ namespace API.Controllers
                     }
                     qMap[qKey] = qMap.TryGetValue(qKey, out var cur) ? cur + marks : marks;
                 }
-                else if (q.IsOptional)
+                else if (q.IsOptional || IsStandaloneOptionalMarker(groupCode, dto.Name))
                 {
                     standaloneOptByQNo[qKey] = standaloneOptByQNo.TryGetValue(qKey, out var cur) ? cur + marks : marks;
                 }
@@ -378,7 +398,7 @@ namespace API.Controllers
                 return $"Max Attempt ({dto.MaxQuestionsToAttempt}) cannot exceed total distinct questions ({distinctCount}) in section '{dto.Name}'.";
 
             var grouped = dto.Questions
-                .Where(q => !string.IsNullOrWhiteSpace(q.OptionalGroupCode))
+                .Where(q => !string.IsNullOrWhiteSpace(q.OptionalGroupCode) && !IsStandaloneOptionalMarker(q.OptionalGroupCode, dto.Name))
                 .GroupBy(q => q.OptionalGroupCode!.Trim().ToUpper());
 
             foreach (var grp in grouped)
@@ -466,7 +486,7 @@ namespace API.Controllers
                             Question = string.IsNullOrWhiteSpace(q.QuestionNo) ? "1" : q.QuestionNo.Trim(),
                             Marks = Math.Round(q.Marks, 2, MidpointRounding.AwayFromZero),
                             QuestionTypeId = resTypeId,
-                            Group = !string.IsNullOrWhiteSpace(q.OptionalGroupCode) ? q.OptionalGroupCode.Trim() : null,
+                            Group = ResolveStoredGroup(q.IsOptional, q.OptionalGroupCode, master.Name),
                             Part = !string.IsNullOrWhiteSpace(q.Part) ? q.Part.Trim() : null,
                             Status = true,
                             CreatedAt = DateTime.UtcNow
@@ -624,8 +644,8 @@ namespace API.Controllers
 
                                 string bqGrp = (bq.Group ?? "").Trim();
                                 string dqGrp = (dq.OptionalGroupCode ?? "").Trim();
-                                if (string.Equals(bqGrp, $"{bm.Name}-Optional", StringComparison.OrdinalIgnoreCase)) bqGrp = "";
-                                if (string.Equals(dqGrp, $"{ds.Name}-Optional", StringComparison.OrdinalIgnoreCase)) dqGrp = "";
+                                if (IsStandaloneOptionalMarker(bqGrp, bm.Name)) bqGrp = "";
+                                if (IsStandaloneOptionalMarker(dqGrp, ds.Name)) dqGrp = "";
                                 if (!string.Equals(bqGrp, dqGrp, StringComparison.OrdinalIgnoreCase))
                                 { isMatch = false; break; }
                             }
@@ -698,7 +718,7 @@ namespace API.Controllers
                                 Question = string.IsNullOrWhiteSpace(q.QuestionNo) ? "1" : q.QuestionNo.Trim(),
                                 Marks = Math.Round(q.Marks, 2, MidpointRounding.AwayFromZero),
                                 QuestionTypeId = resTypeId,
-                                Group = !string.IsNullOrWhiteSpace(q.OptionalGroupCode) ? q.OptionalGroupCode.Trim() : null,
+                                Group = ResolveStoredGroup(q.IsOptional, q.OptionalGroupCode, nm.Name),
                                 Part = !string.IsNullOrWhiteSpace(q.Part) ? q.Part.Trim() : null,
                                 Status = true,
                                 CreatedAt = DateTime.UtcNow
@@ -1959,7 +1979,7 @@ namespace API.Controllers
                         questionTypeId    = qm.QuestionTypeId,
                         type              = qm.Type != null ? qm.Type : "MCQ",
                         isOptional        = !string.IsNullOrEmpty(qm.Group),
-                        optionalGroupCode = qm.Group,
+                        optionalGroupCode = IsStandaloneOptionalMarker(qm.Group, section.Name) ? null : qm.Group,
                         part              = qm.Part
                     })
                     .ToListAsync();
@@ -1989,7 +2009,7 @@ namespace API.Controllers
                 qm.Marks = Math.Round(questionDto.Marks, 2, MidpointRounding.AwayFromZero);
                 var (resolvedTypeId, resolvedTypeName) = await ResolveQuestionTypeAsync(questionDto.TypeId ?? questionDto.QuestionTypeId, questionDto.Type);
                 qm.QuestionTypeId = resolvedTypeId;
-                qm.Group = !string.IsNullOrWhiteSpace(questionDto.OptionalGroupCode) ? questionDto.OptionalGroupCode.Trim() : null;
+                qm.Group = ResolveStoredGroup(questionDto.IsOptional, questionDto.OptionalGroupCode, qm.Section);
                 qm.Part = !string.IsNullOrWhiteSpace(questionDto.Part) ? questionDto.Part.Trim() : null;
 
                 _context.QuestionMasters.Update(qm);
