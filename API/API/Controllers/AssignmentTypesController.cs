@@ -509,6 +509,99 @@ namespace API.Controllers
                 return StatusCode(500, new { success = false, message = "An unexpected error occurred while processing your request." });
             }
         }
+
+        /// <summary>
+        /// GET /api/settings/project-auto-allocation?universityId=...
+        /// Lists active projects for the university with their AutoAllocationEnabled status.
+        /// </summary>
+        [HttpGet("/api/settings/project-auto-allocation")]
+        public async Task<IActionResult> GetProjectAutoAllocationSettings([FromQuery] int? universityId = null)
+        {
+            try
+            {
+                int? targetUniId = universityId;
+                if (!targetUniId.HasValue)
+                {
+                    var uniClaim = User.FindFirst("universityId")?.Value;
+                    if (int.TryParse(uniClaim, out int parsedUniId) && parsedUniId > 0)
+                    {
+                        targetUniId = parsedUniId;
+                    }
+                }
+
+                var query = _context.Projects
+                    .Where(p => p.IsActive)
+                    .AsQueryable();
+
+                if (targetUniId.HasValue && targetUniId.Value > 0)
+                {
+                    query = query.Where(p => p.UniversityId == targetUniId.Value);
+                }
+
+                var projects = await query
+                    .OrderBy(p => p.ProjectName)
+                    .Select(p => new
+                    {
+                        projectId = p.ProjectId,
+                        projectName = p.ProjectName,
+                        universityId = p.UniversityId,
+                        autoAllocationEnabled = p.AutoAllocationEnabled
+                    })
+                    .ToListAsync();
+
+                return Ok(new { success = true, data = projects });
+            }
+            catch (Exception)
+            {
+                return StatusCode(500, new { success = false, message = "Failed to load project auto-allocation settings." });
+            }
+        }
+
+        /// <summary>
+        /// PUT /api/settings/project-auto-allocation/{projectId}
+        /// Toggles AutoAllocationEnabled for a project.
+        /// </summary>
+        [HttpPut("/api/settings/project-auto-allocation/{projectId}")]
+        public async Task<IActionResult> UpdateProjectAutoAllocation(int projectId, [FromBody] ProjectAutoAllocationDto dto)
+        {
+            try
+            {
+                var project = await _context.Projects.FindAsync(projectId);
+                if (project == null)
+                {
+                    return NotFound(new { success = false, message = "Project not found." });
+                }
+
+                project.AutoAllocationEnabled = dto.AutoAllocationEnabled;
+                await _context.SaveChangesAsync();
+
+                if (project.AutoAllocationEnabled && project.UniversityId > 0)
+                {
+                    _dailyAllocationService.TriggerAutoAllocationBackground(project.UniversityId);
+                }
+
+                return Ok(new
+                {
+                    success = true,
+                    message = $"Auto allocation {(project.AutoAllocationEnabled ? "enabled" : "disabled")} for '{project.ProjectName}'.",
+                    data = new
+                    {
+                        projectId = project.ProjectId,
+                        projectName = project.ProjectName,
+                        autoAllocationEnabled = project.AutoAllocationEnabled
+                    }
+                });
+            }
+            catch (Exception)
+            {
+                return StatusCode(500, new { success = false, message = "Failed to update project auto-allocation setting." });
+            }
+        }
+    }
+
+    public class ProjectAutoAllocationDto
+    {
+        public bool AutoAllocationEnabled { get; set; }
     }
 
     public class AssignmentTypeDto

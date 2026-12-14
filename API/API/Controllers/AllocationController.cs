@@ -909,6 +909,10 @@ namespace API.Controllers
                 {
                     return BadRequest(new { success = false, message = "Cannot allocate scripts for an inactive project. Please activate the project first." });
                 }
+                if (!project.AutoAllocationEnabled)
+                {
+                    return BadRequest(new { success = false, message = "Auto allocation is turned off for this project in Settings. Enable it in Settings or allocate scripts manually." });
+                }
 
                 var projectPapers = await _context.ProjectPapers
                     .Include(pp => pp.Paper)

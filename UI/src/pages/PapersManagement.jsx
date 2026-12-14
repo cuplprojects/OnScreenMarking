@@ -1014,7 +1014,7 @@ export default function PapersManagement({ isTab = false }) {
           if (editingId) {
             for (const remId of editPendingRemovals) {
               try {
-                await apiCall(`/PaperExaminers/${remId}`, { method: 'DELETE' });
+                await apiCall(`/PaperExaminers/remove/${remId}`, { method: 'DELETE' });
               } catch (delErr) {
                 console.warn("Failed to delete examiner assignment:", delErr);
               }

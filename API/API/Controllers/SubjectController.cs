@@ -492,6 +492,12 @@ namespace API.Controllers
                 if (subject == null)
                     return NotFound(new { success = false, message = "Subject not found" });
 
+                bool isConfiguredInPaper = await _context.SubjectPapers.AnyAsync(sp => sp.SubjectId == id);
+                if (isConfiguredInPaper)
+                {
+                    return BadRequest(new { success = false, message = "Cannot update this subject because it is already configured in one or more papers." });
+                }
+
                 if (string.IsNullOrWhiteSpace(subjectDto.SubjectName))
                 {
                     return BadRequest(new { success = false, message = "Subject name is required" });
@@ -805,6 +811,12 @@ namespace API.Controllers
                 var subject = await _context.Subjects.FindAsync(id);
                 if (subject == null)
                     return NotFound(new { success = false, message = "Subject not found" });
+
+                bool isConfiguredInPaper = await _context.SubjectPapers.AnyAsync(sp => sp.SubjectId == id);
+                if (isConfiguredInPaper)
+                {
+                    return BadRequest(new { success = false, message = "Cannot update this subject because it is already configured in one or more papers." });
+                }
 
                 subject.Status = false;
                 subject.updated_at = DateTime.UtcNow;

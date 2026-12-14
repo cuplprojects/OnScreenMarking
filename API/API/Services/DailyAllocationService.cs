@@ -90,6 +90,7 @@ namespace API.Services
                                 (a.Deadline.HasValue ? a.Deadline.Value <= DateTime.UtcNow : a.AllocatedAt <= cutoffTime) &&
                                 ((a.Script.ProjectPaper.Paper != null && a.Script.ProjectPaper.Paper.UniversityId == universityId) ||
                                  (a.Script.ProjectPaper.Project != null && a.Script.ProjectPaper.Project.UniversityId == universityId)) &&
+                                (a.Script.ProjectPaper.Project != null && a.Script.ProjectPaper.Project.AutoAllocationEnabled) &&
                                 !_context.Markings.Any(m => m.ScriptId == a.ScriptId || m.AllocationId == a.AllocationId) &&
                                 a.Script.Status != ScriptStatus.completed)
                     .ToListAsync();
@@ -171,7 +172,9 @@ namespace API.Services
                         .ThenInclude(pp => pp.Project)
                     .Where(s => s.ProjectPaper != null &&
                                 s.ProjectPaper.IsActive &&
-                                (s.ProjectPaper.Project == null || s.ProjectPaper.Project.IsActive) &&
+                                s.ProjectPaper.Project != null &&
+                                s.ProjectPaper.Project.IsActive &&
+                                s.ProjectPaper.Project.AutoAllocationEnabled &&
                                 ((s.ProjectPaper.Paper != null && s.ProjectPaper.Paper.UniversityId == universityId) ||
                                  (s.ProjectPaper.Project != null && s.ProjectPaper.Project.UniversityId == universityId)) &&
                                 (s.Status == ScriptStatus.pending || (s.Status != ScriptStatus.completed && !_context.Allocations.Any(a => a.ScriptId == s.Id && a.AssignmentStatus))) &&
@@ -443,7 +446,9 @@ namespace API.Services
                     .Include(pp => pp.Paper)
                     .Include(pp => pp.Project)
                     .Where(pp => pp.IsActive &&
-                                 (pp.Project == null || pp.Project.IsActive) &&
+                                 pp.Project != null &&
+                                 pp.Project.IsActive &&
+                                 pp.Project.AutoAllocationEnabled &&
                                  ((pp.Paper != null && pp.Paper.UniversityId == universityId) ||
                                   (pp.Project != null && pp.Project.UniversityId == universityId)))
                     .ToListAsync();

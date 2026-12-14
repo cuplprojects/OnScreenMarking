@@ -62,8 +62,8 @@ function useNavGroups(userType, hasPermission) {
   if (hasPermission('READ_UNIVERSITY')) {
     academicItems.push({ label: 'Universities', path: '/admin/universities', icon: School });
   }
-  if (hasPermission('READ_DEPARTMENT')) {
-    academicItems.push({ label: 'University Config', path: isAdmin ? '/admin/departments' : '/departments', icon: Settings2 });
+  if (hasPermission('READ_SESSION') || hasPermission('READ_PROJECT') || hasPermission('READ_DEPARTMENT')) {
+    academicItems.push({ label: 'Masters', path: isAdmin ? '/admin/sessions' : '/sessions', icon: Settings2 });
   }
   if (hasPermission('READ_PROJECT')) {
     academicItems.push({ label: 'Project Config', path: isAdmin ? '/admin/project-dashboard' : '/project-dashboard', icon: Briefcase });
@@ -84,9 +84,6 @@ function useNavGroups(userType, hasPermission) {
 
   // 3. Examination
   const examItems = [];
-  if (hasPermission('READ_PROJECT') && !isAdmin) {
-    examItems.push({ label: 'Projects', path: '/projects', icon: BookMarked });
-  }
   if (hasPermission('READ_PAPER') && canReadProjects) {
     examItems.push({ label: 'Papers', path: papersPath, icon: FileText });
   }
