@@ -28,6 +28,7 @@ namespace API.Models.DTOs
         public int SessionId { get; set; }
         public int UniversityId { get; set; }
         public bool IsActive { get; set; }
+        public bool AutoAllocationEnabled { get; set; } = false;
     }
 
     public class AllocationDto

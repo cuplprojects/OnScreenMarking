@@ -30,13 +30,13 @@ export const SECTION_MAP = {
 };
 
 export const SECTIONS = [
-  { id: 'departments',     label: 'Departments',     icon: Building2 },
-  { id: 'courses',         label: 'Courses',         icon: GraduationCap },
-  { id: 'subjects',        label: 'Subjects',        icon: BookOpen },
   { id: 'sessions',        label: 'Sessions',        icon: Calendar },
-  { id: 'master-papers',   label: 'Papers',          icon: FileText },
-  { id: 'section-masters', label: 'Sections',        icon: Layers },
   { id: 'projects',        label: 'Projects',        icon: ClipboardList },
+  { id: 'subjects',        label: 'Subjects',        icon: BookOpen },
+  { id: 'section-masters', label: 'Sections',        icon: Layers },
+  { id: 'master-papers',   label: 'Papers',          icon: FileText },
+  { id: 'courses',         label: 'Courses',         icon: GraduationCap },
+  { id: 'departments',     label: 'Departments',     icon: Building2 },
 ];
 
 /**
@@ -69,7 +69,7 @@ export default function UniversityConfigHeader() {
   const debounceTimerRef                  = useRef(null);
   const uniRef                            = useRef(null);
 
-  const currentSection = SECTION_MAP[location.pathname] || 'departments';
+  const currentSection = SECTION_MAP[location.pathname] || 'sessions';
 
   // Sync selectedId when URL param changes, but NOT if on papers page
   useEffect(() => {
@@ -365,7 +365,7 @@ export function UniversityConfigTabBar() {
       ? String(userUniversityId)
       : searchParams.get('universityId') || '';
 
-  const currentSection = SECTION_MAP[location.pathname] || 'departments';
+  const currentSection = SECTION_MAP[location.pathname] || 'sessions';
 
   const handleSelectSection = (section) => {
     const basePath =

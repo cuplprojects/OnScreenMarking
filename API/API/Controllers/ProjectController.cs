@@ -77,6 +77,7 @@ namespace API.Controllers
                     projectId = p.ProjectId,
                     projectName = p.ProjectName,
                     isActive = p.IsActive,
+                    autoAllocationEnabled = p.AutoAllocationEnabled,
                     createdAt = p.CreatedAt,
                     sessionId = p.SessionId,
                     universityId = p.UniversityId,
@@ -180,6 +181,7 @@ namespace API.Controllers
                     SessionId = projectDto.SessionId,
                     UniversityId = projectDto.UniversityId,
                     IsActive = projectDto.IsActive,
+                    AutoAllocationEnabled = projectDto.AutoAllocationEnabled,
                     CreatedAt = DateTime.UtcNow
                 };
 
@@ -232,6 +234,8 @@ namespace API.Controllers
                 {
                     project.UniversityId = projectDto.UniversityId;
                 }
+
+                project.AutoAllocationEnabled = projectDto.AutoAllocationEnabled;
 
                 if (project.IsActive && !projectDto.IsActive)
                 {

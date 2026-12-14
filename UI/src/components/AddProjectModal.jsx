@@ -12,16 +12,19 @@ export default function AddProjectModal({
   const [projectName, setProjectName] = useState('');
   const [sessionId, setSessionId] = useState('');
   const [isActive, setIsActive] = useState(true);
+  const [autoAllocationEnabled, setAutoAllocationEnabled] = useState(false);
 
   useEffect(() => {
     if (editingId && initialData) {
       setProjectName(initialData.projectName || '');
       setSessionId(initialData.sessionId ? initialData.sessionId.toString() : '');
       setIsActive(initialData.isActive !== undefined ? initialData.isActive : true);
+      setAutoAllocationEnabled(Boolean(initialData.autoAllocationEnabled));
     } else {
       setProjectName('');
       setSessionId('');
       setIsActive(true);
+      setAutoAllocationEnabled(false);
     }
   }, [editingId, initialData, isOpen]);
 
@@ -32,7 +35,8 @@ export default function AddProjectModal({
     onSubmit({
       projectName: projectName.trim(),
       sessionId: parseInt(sessionId, 10),
-      isActive
+      isActive,
+      autoAllocationEnabled
     });
   };
 
@@ -69,11 +73,13 @@ export default function AddProjectModal({
                 required
               >
                 <option value="" disabled>-- Select a Session --</option>
-                {sessions.map(s => (
-                  <option key={s.sessionId} value={s.sessionId}>
-                    {s.sessionName} {s.isActive ? '(Active)' : ''}
-                  </option>
-                ))}
+                {sessions
+                  .filter(s => s.isActive || (editingId && String(s.sessionId) === String(sessionId)))
+                  .map(s => (
+                    <option key={s.sessionId} value={s.sessionId}>
+                      {s.sessionName} {s.isActive ? '(Active)' : ''}
+                    </option>
+                  ))}
               </select>
             </div>
 
@@ -112,6 +118,37 @@ export default function AddProjectModal({
                   />
                   <span className="font-semibold">Inactive</span>
                 </label>
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-[10px] font-black uppercase text-gray-500 tracking-wider mb-1.5">Auto Allocation</label>
+              <div className="flex items-center justify-between bg-gray-50/50 border border-gray-200 px-4 py-2.5 rounded-xl">
+                <div>
+                  <span className="text-xs font-bold text-gray-800 block">
+                    {autoAllocationEnabled ? 'Auto Allocation ON' : 'Manual Allocation Only'}
+                  </span>
+                  <span className="text-[10px] text-gray-500">
+                    {autoAllocationEnabled
+                      ? 'Scripts allocate automatically using configured university rule'
+                      : 'Coordinator allocates scripts manually'}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={autoAllocationEnabled}
+                  onClick={() => setAutoAllocationEnabled(prev => !prev)}
+                  className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none ${
+                    autoAllocationEnabled ? 'bg-teal-700' : 'bg-gray-300'
+                  }`}
+                >
+                  <span
+                    className={`pointer-events-none inline-block h-4 w-4 transform rounded-full bg-white shadow ring-0 transition duration-200 ease-in-out ${
+                      autoAllocationEnabled ? 'translate-x-4' : 'translate-x-0'
+                    }`}
+                  />
+                </button>
               </div>
             </div>
           </div>

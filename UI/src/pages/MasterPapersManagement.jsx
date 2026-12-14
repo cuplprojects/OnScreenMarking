@@ -286,7 +286,9 @@ function MasterPaperModal({ isOpen, onClose, onSubmit, initialData = null, subje
   const [modalSubjects, setModalSubjects] = useState(subjects);
   const [subjectSearch, setSubjectSearch] = useState('');
   const [isDropdownOpen, setIsDropdownOpen] = useState(false);
+  const [isBatchDropdownOpen, setIsBatchDropdownOpen] = useState(false);
   const dropdownRef = useRef(null);
+  const batchDropdownRef = useRef(null);
 
   // Sync or fetch subjects when modal is open
   useEffect(() => {
@@ -302,20 +304,23 @@ function MasterPaperModal({ isOpen, onClose, onSubmit, initialData = null, subje
     }
   }, [subjects, isOpen]);
 
-  // Click outside to close dropdown
+  // Click outside to close dropdowns
   useEffect(() => {
     const handleClickOutside = (event) => {
       if (dropdownRef.current && !dropdownRef.current.contains(event.target)) {
         setIsDropdownOpen(false);
       }
+      if (batchDropdownRef.current && !batchDropdownRef.current.contains(event.target)) {
+        setIsBatchDropdownOpen(false);
+      }
     };
-    if (isDropdownOpen) {
+    if (isDropdownOpen || isBatchDropdownOpen) {
       document.addEventListener('mousedown', handleClickOutside);
     }
     return () => {
       document.removeEventListener('mousedown', handleClickOutside);
     };
-  }, [isDropdownOpen]);
+  }, [isDropdownOpen, isBatchDropdownOpen]);
 
   useEffect(() => {
     if (initialData) {
@@ -453,7 +458,7 @@ function MasterPaperModal({ isOpen, onClose, onSubmit, initialData = null, subje
   const availableBatches = Object.keys(batchMap).map(Number).sort((a, b) => a - b);
 
   return (
-    <div className="w-full bg-white rounded-2xl border border-gray-200 shadow-sm flex flex-col overflow-hidden sticky top-6 max-h-[calc(100vh-3rem)] animate-in fade-in duration-200">
+    <div className="w-full bg-white rounded-2xl border border-gray-200 shadow-sm flex flex-col overflow-visible sticky top-6 animate-in fade-in duration-200">
       {/* Panel Header */}
       <div className="flex items-center justify-between px-6 py-4 border-b border-gray-100 bg-gray-50/70 shrink-0">
         <div>
@@ -557,7 +562,7 @@ function MasterPaperModal({ isOpen, onClose, onSubmit, initialData = null, subje
             </label>
             <div
               className="w-full bg-gray-50/50 border border-gray-200 rounded-xl text-xs font-medium flex flex-wrap gap-1 p-1.5 focus-within:ring-2 focus-within:ring-teal-500/20 focus-within:border-teal-600 transition min-h-[42px] cursor-text"
-              onClick={() => setIsDropdownOpen(true)}
+              onClick={() => { setIsDropdownOpen(true); setIsBatchDropdownOpen(false); }}
             >
               {formData.subjectIds.map(subId => {
                 const sub = (modalSubjects || []).find(s => Number(s.subjectId) === Number(subId));
@@ -579,8 +584,8 @@ function MasterPaperModal({ isOpen, onClose, onSubmit, initialData = null, subje
                 <input
                   type="text"
                   value={subjectSearch}
-                  onChange={e => { setSubjectSearch(e.target.value); setIsDropdownOpen(true); }}
-                  onFocus={() => setIsDropdownOpen(true)}
+                  onChange={e => { setSubjectSearch(e.target.value); setIsDropdownOpen(true); setIsBatchDropdownOpen(false); }}
+                  onFocus={() => { setIsDropdownOpen(true); setIsBatchDropdownOpen(false); }}
                   className="w-full bg-transparent border-none outline-none text-gray-900 text-xs font-medium min-w-[100px]"
                   placeholder={formData.subjectIds.length === 0 ? "Search subjects..." : ""}
                 />
@@ -633,69 +638,125 @@ function MasterPaperModal({ isOpen, onClose, onSubmit, initialData = null, subje
             )}
           </div>
 
-          {masterSections.length > 0 && (
-            <div className="space-y-2 pt-2 border-t border-gray-100">
-              <div className="flex items-center justify-between">
-                <div>
-                  <label className="block text-[10px] font-black uppercase text-gray-500 tracking-wider">Default Master Sections</label>
-                  <div className="text-[10px] font-semibold text-gray-400 mt-0.5">
-                    Qs: <span className={paperLimitQuestions > 0 && currentTotalQuestions > paperLimitQuestions ? "text-red-600 font-bold" : "text-teal-700 font-bold"}>{currentTotalQuestions}</span>/{paperLimitQuestions || '∞'} | 
-                    Marks: <span className={paperLimitMarks > 0 && currentTotalMarks > paperLimitMarks ? "text-red-600 font-bold" : "text-teal-700 font-bold"}>{currentTotalMarks}</span>/{paperLimitMarks || '∞'}
+          {(() => {
+            // Group masterSections by batchId and filter by paper's Total Questions & Max Marks
+            const batchGroupsMap = new Map();
+            (masterSections || []).forEach(m => {
+              const bId = Number(m.batchId || m.id);
+              if (!batchGroupsMap.has(bId)) {
+                batchGroupsMap.set(bId, { batchId: bId, sections: [], totalQ: 0, totalMarks: 0 });
+              }
+              const grp = batchGroupsMap.get(bId);
+              grp.sections.push(m);
+              grp.totalQ += Number(m.totalQuestions) || 0;
+              grp.totalMarks += Number(m.totalMarks) || 0;
+            });
+
+            const allBatches = Array.from(batchGroupsMap.values()).sort((a, b) => a.batchId - b.batchId);
+            const matchingBatches = allBatches.filter(b => {
+              const qMatch = !paperLimitQuestions || b.totalQ === paperLimitQuestions;
+              const mMatch = !paperLimitMarks || Math.abs(b.totalMarks - paperLimitMarks) <= 0.01;
+              return qMatch && mMatch;
+            });
+
+            const selectedBatch = allBatches.find(b =>
+              b.sections.some(s => formData.masterSectionIds.includes(s.id))
+            ) || null;
+
+            return (
+              <div className="border border-teal-100 bg-teal-50/20 rounded-2xl p-4 space-y-3">
+                <div className="flex items-center justify-between flex-wrap gap-2">
+                  <div>
+                    <span className="text-xs font-extrabold text-teal-950 uppercase tracking-wider block">
+                      Section Configuration
+                    </span>
+                    <span className="text-[11px] text-teal-700 font-medium mt-0.5 block">
+                      Select a section batch matching {paperLimitQuestions || '—'} Qs &amp; {paperLimitMarks || '—'} Marks
+                    </span>
                   </div>
-                </div>
-                <div className="flex items-center gap-2">
                   {formData.masterSectionIds.length > 0 && (
                     <button
                       type="button"
-                      onClick={() => setFormData({ ...formData, masterSectionIds: [] })}
-                      className="text-[10px] font-bold text-red-600 hover:underline cursor-pointer"
+                      onClick={() => {
+                        setFormData({ ...formData, masterSectionIds: [] });
+                        setIsBatchDropdownOpen(false);
+                      }}
+                      className="text-[11px] font-bold text-red-600 hover:underline cursor-pointer"
                     >
-                      Remove All / Clear
+                      Clear Selection
                     </button>
                   )}
+                </div>
+
+                <div className="relative" ref={batchDropdownRef}>
                   <button
                     type="button"
                     onClick={() => {
-                      if (formData.masterSectionIds.length === masterSections.length) {
-                        setFormData({ ...formData, masterSectionIds: [] });
-                      } else {
-                        const sumQuestions = masterSections.reduce((sum, s) => sum + (s.totalQuestions || 0), 0);
-                        const sumMarks = masterSections.reduce((sum, s) => sum + (s.totalMarks || 0), 0);
-                        if (paperLimitQuestions > 0 && sumQuestions > paperLimitQuestions) {
-                          message.error(`Cannot select all: Total questions (${sumQuestions}) exceeds paper question limit (${paperLimitQuestions}).`);
-                          return;
-                        }
-                        if (paperLimitMarks > 0 && sumMarks > paperLimitMarks) {
-                          message.error(`Cannot select all: Total marks (${sumMarks}) exceeds paper max marks limit (${paperLimitMarks}).`);
-                          return;
-                        }
-                        setFormData({ ...formData, masterSectionIds: masterSections.map(m => m.id) });
-                      }
+                      setIsDropdownOpen(false);
+                      setIsBatchDropdownOpen(prev => !prev);
                     }}
-                    className="text-[10px] font-bold text-teal-700 hover:underline cursor-pointer"
+                    className="w-full px-3.5 py-2.5 bg-white border border-gray-200 rounded-xl text-left flex items-center justify-between gap-2 hover:border-teal-400 focus:outline-none focus:ring-2 focus:ring-teal-500/20 transition cursor-pointer"
                   >
-                    {formData.masterSectionIds.length === masterSections.length ? "Deselect All" : "Select All"}
+                    {selectedBatch ? (
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span className="px-2 py-0.5 bg-teal-700 text-white text-[11px] font-extrabold rounded-md shrink-0">
+                          Batch {selectedBatch.batchId}
+                        </span>
+                        <span className="text-xs font-semibold text-gray-800 truncate">
+                          {selectedBatch.sections.map(s => `${s.name} (${s.maxQuestionsToAttempt > 0 && s.maxQuestionsToAttempt < s.totalQuestions ? `Any ${s.maxQuestionsToAttempt}/${s.totalQuestions}` : `${s.totalQuestions}Q`} · ${s.totalMarks}m)`).join(', ')}
+                        </span>
+                      </div>
+                    ) : (
+                      <span className="text-xs font-medium text-gray-400">
+                        {matchingBatches.length > 0
+                          ? `Select a matching batch (${matchingBatches.length} available)...`
+                          : `No batches match ${paperLimitQuestions || 0} Qs & ${paperLimitMarks || 0} Marks`}
+                      </span>
+                    )}
+                    <ChevronDown size={14} className={`text-gray-400 shrink-0 transition-transform ${isBatchDropdownOpen ? 'rotate-180' : ''}`} />
                   </button>
+
+                  {isBatchDropdownOpen && (
+                    <div className="absolute z-50 w-full mt-1 bg-white border border-gray-200 rounded-xl shadow-xl max-h-56 overflow-y-auto py-1">
+                      {matchingBatches.length === 0 ? (
+                        <div className="px-4 py-3 text-xs text-gray-500 font-medium text-center">
+                          No section batches found with {paperLimitQuestions || 0} questions and {paperLimitMarks || 0} max marks.
+                        </div>
+                      ) : (
+                        matchingBatches.map(b => {
+                          const isSelected = selectedBatch?.batchId === b.batchId;
+                          return (
+                            <div
+                              key={b.batchId}
+                              onClick={() => {
+                                setFormData({ ...formData, masterSectionIds: b.sections.map(s => s.id) });
+                                setIsBatchDropdownOpen(false);
+                              }}
+                              className={`px-3.5 py-2.5 cursor-pointer flex items-center justify-between gap-2 text-xs transition ${
+                                isSelected ? 'bg-teal-50 text-teal-900 font-bold' : 'hover:bg-gray-50 text-gray-700'
+                              }`}
+                            >
+                              <div className="flex items-center gap-2 min-w-0">
+                                <span className={`px-2 py-0.5 text-[10px] font-extrabold rounded-md shrink-0 ${isSelected ? 'bg-teal-700 text-white' : 'bg-gray-100 text-gray-700'}`}>
+                                  Batch {b.batchId}
+                                </span>
+                                <span className="truncate">
+                                  {b.sections.map(s => `${s.name} (${s.maxQuestionsToAttempt > 0 && s.maxQuestionsToAttempt < s.totalQuestions ? `Any ${s.maxQuestionsToAttempt}/${s.totalQuestions}` : `${s.totalQuestions}Q`} · ${s.totalMarks}m)`).join(', ')}
+                                </span>
+                              </div>
+                              <span className="text-[10px] font-bold text-gray-400 shrink-0">
+                                {b.totalQ}Q · {b.totalMarks}m
+                              </span>
+                            </div>
+                          );
+                        })
+                      )}
+                    </div>
+                  )}
                 </div>
               </div>
-              <div className="bg-gray-50/50 border border-gray-200 rounded-xl p-2 max-h-36 overflow-y-auto space-y-1 custom-scrollbar">
-                {masterSections.map(m => {
-                  const isChecked = formData.masterSectionIds.includes(m.id);
-                  return (
-                    <label key={m.id} className={`flex items-center justify-between text-xs px-2.5 py-1.5 rounded-lg cursor-pointer transition-all ${isChecked ? "bg-teal-50 text-teal-900 font-semibold" : "hover:bg-gray-100 text-gray-700"}`}>
-                      <span className="truncate pr-2">{m.name} ({m.totalQuestions} Qs, {m.totalMarks} Marks)</span>
-                      <input
-                        type="checkbox"
-                        checked={isChecked}
-                        onChange={() => toggleMasterSection(m.id)}
-                        className="w-3.5 h-3.5 rounded text-teal-600 focus:ring-teal-500 border-gray-300 accent-teal-600"
-                      />
-                    </label>
-                  );
-                })}
-              </div>
-            </div>
-          )}
+            );
+          })()}
 
           <div>
             <label className="block text-[10px] font-black uppercase text-gray-500 tracking-wider mb-1.5">Status *</label>
