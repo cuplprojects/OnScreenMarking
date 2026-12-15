@@ -1098,22 +1098,39 @@ export default function MasterPapersManagement() {
                         ) : '-'}
                       </td>
                       <td className="py-2.5 md:px-6 px-4">
-                        {hasPermission('MANAGE_SECTIONS') ? (
-                          <button
-                            onClick={() => setSectionsPaperModal(paper)}
-                            className="bg-teal-50 hover:bg-teal-100 text-teal-800 border border-teal-200/80 px-2.5 py-1 rounded-lg font-bold text-[10px] flex items-center gap-1.5 transition-colors cursor-pointer"
-                            title="Configure Master Sections"
-                          >
-                            <Layers size={12} className="text-teal-600 shrink-0" />
-                            {paper.masterSectionNames.length > 0 && (
-                              <span className="truncate max-w-[140px]">{paper.masterSectionNames.join(', ')}</span>
-                            )}
-                          </button>
-                        ) : (
-                          <div className="text-[10px] text-gray-500 font-semibold truncate max-w-[140px]">
-                            {paper.masterSectionNames.length > 0 ? paper.masterSectionNames.join(', ') : '-'}
-                          </div>
-                        )}
+                        {(() => {
+                          const matchedSections = (masterSections || []).filter(m =>
+                            (paper.masterSectionIds || []).includes(m.id) ||
+                            (paper.batchId && Number(m.batchId) === Number(paper.batchId))
+                          );
+                          const resolvedBatchId = matchedSections[0]?.batchId || paper.batchId;
+
+                          if (matchedSections.length > 0) {
+                            const summary = matchedSections
+                              .map(s => `${s.name} (${s.maxQuestionsToAttempt > 0 && s.maxQuestionsToAttempt < s.totalQuestions ? `Any ${s.maxQuestionsToAttempt}/${s.totalQuestions}` : `${s.totalQuestions}Q`} · ${s.totalMarks}m)`)
+                              .join(', ');
+                            return (
+                              <div className="inline-flex items-center" title={`Batch ${resolvedBatchId}: ${summary}`}>
+                                {resolvedBatchId && (
+                                  <span className="px-2.5 py-1 bg-teal-700 text-white text-[10px] font-extrabold rounded-md shrink-0">
+                                    Batch {resolvedBatchId}
+                                  </span>
+                                )}
+                              </div>
+                            );
+                          }
+
+                          if (paper.masterSectionNames?.length > 0) {
+                            return (
+                              <div className="inline-flex items-center gap-1.5 bg-teal-50 text-teal-800 border border-teal-200/80 px-2.5 py-1 rounded-lg font-bold text-[10px]">
+                                <Layers size={12} className="text-teal-600 shrink-0" />
+                                <span>{paper.masterSectionNames.join(', ')}</span>
+                              </div>
+                            );
+                          }
+
+                          return <span className="text-[10px] text-gray-400 font-semibold">-</span>;
+                        })()}
                       </td>
                      
                       <td className="py-2.5 text-right whitespace-nowrap md:px-6 px-4">
