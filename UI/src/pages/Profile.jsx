@@ -759,7 +759,7 @@ export default function Profile() {
                       type="button"
                       onClick={handleAddSubject}
                       disabled={!selectedSubjectToAdd}
-                      className="w-full sm:w-auto px-4 py-2 bg-teal-700 hover:bg-teal-800 disabled:opacity-50 text-white rounded-xl text-xs font-bold transition-all shadow-sm flex items-center justify-center gap-1.5 cursor-pointer"
+                      className="w-full sm:w-auto px-4 py-2 bg-teal-700 hover:bg-teal-800 disabled:opacity-50 text-white rounded-md text-xs font-bold transition-all shadow-sm flex items-center justify-center gap-1.5 cursor-pointer"
                     >
                       <Plus size={14} /> Add Subject
                     </button>
@@ -828,7 +828,7 @@ export default function Profile() {
                   <button
                     type="submit"
                     disabled={savingProfile}
-                    className="px-5 py-2 bg-gradient-to-r from-teal-600 to-teal-700 hover:from-teal-700 hover:to-teal-800 disabled:opacity-60 text-white rounded-xl text-xs font-bold shadow-md hover:shadow-lg transition-all flex items-center gap-2 cursor-pointer"
+                    className="px-5 py-2 bg-teal-700 hover:bg-teal-800 disabled:opacity-60 text-white rounded-md text-xs font-bold shadow-sm transition-all flex items-center gap-2 cursor-pointer"
                   >
                     {savingProfile ? (
                       <>
@@ -952,7 +952,7 @@ export default function Profile() {
                   <button
                     type="submit"
                     disabled={savingPassword}
-                    className="w-full sm:w-auto px-6 py-2.5 bg-gradient-to-r from-teal-600 to-teal-700 hover:from-teal-700 hover:to-teal-800 disabled:opacity-60 text-white rounded-xl text-xs font-bold shadow-md hover:shadow-lg transition-all flex items-center justify-center gap-2 cursor-pointer"
+                    className="w-full sm:w-auto px-5 py-2 bg-teal-700 hover:bg-teal-800 disabled:opacity-60 text-white rounded-md text-xs font-bold shadow-sm transition-all flex items-center justify-center gap-2 cursor-pointer"
                   >
                     {savingPassword ? (
                       <>

@@ -6596,8 +6596,13 @@ export default function PapersManagement({ isTab = false }) {
                             {isReadOnlyPreview ? (
                               hasPermission("UPDATE_PAPER") && !isProjectInactive && (
                                 <button
+                                  key="edit-preview-btn"
                                   type="button"
-                                  onClick={() => setIsReadOnlyPreview(false)}
+                                  onClick={(e) => {
+                                    e.preventDefault();
+                                    e.stopPropagation();
+                                    setIsReadOnlyPreview(false);
+                                  }}
                                   className="px-5 py-2.5 rounded-xl text-xs font-extrabold text-white bg-teal-700 hover:bg-teal-800 shadow-md hover:shadow-lg transition-all flex items-center gap-1.5 cursor-pointer"
                                 >
                                   <Edit2 size={13} /> Edit Configuration
@@ -6605,6 +6610,7 @@ export default function PapersManagement({ isTab = false }) {
                               )
                             ) : (
                               <button
+                                key="submit-config-btn"
                                 type="submit"
                                 className="px-6 py-2.5 rounded-xl text-xs font-extrabold text-white bg-teal-700 hover:bg-teal-800 shadow-md hover:shadow-lg transition-all flex items-center gap-1.5 cursor-pointer"
                               >
