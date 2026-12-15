@@ -34,26 +34,6 @@ export default function ProjectManagement() {
 
   // Fetch active sessions for the modal
   const [sessions, setSessions] = useState([]);
-  const [togglingAutoAllocId, setTogglingAutoAllocId] = useState(null);
-
-  const handleToggleAutoAllocation = async (project) => {
-    const nextEnabled = !Boolean(project.autoAllocationEnabled);
-    try {
-      setTogglingAutoAllocId(project.projectId);
-      const res = await apiCall(`/settings/project-auto-allocation/${project.projectId}`, {
-        method: 'PUT',
-        body: JSON.stringify({ autoAllocationEnabled: nextEnabled }),
-      });
-      if (res?.success) {
-        message.success(res.message || `Auto allocation ${nextEnabled ? 'enabled' : 'disabled'}.`);
-        refresh();
-      }
-    } catch (err) {
-      message.error(err?.message || 'Failed to update auto allocation setting');
-    } finally {
-      setTogglingAutoAllocId(null);
-    }
-  };
 
   useEffect(() => {
     const fetchSessions = async () => {
@@ -372,15 +352,14 @@ export default function ProjectManagement() {
                           type="button"
                           role="switch"
                           aria-checked={Boolean(project.autoAllocationEnabled)}
-                          disabled={!project.isActive || togglingAutoAllocId === project.projectId || !hasPermission('UPDATE_PROJECT')}
-                          onClick={() => handleToggleAutoAllocation(project)}
-                          title={project.isActive ? (project.autoAllocationEnabled ? 'Auto Allocation ON' : 'Auto Allocation OFF (Manual only)') : 'Activate project to configure'}
-                          className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none disabled:opacity-50 disabled:cursor-not-allowed ${
+                          disabled
+                          title="Edit project to change Auto Allocation"
+                          className={`relative inline-flex h-5 w-9 shrink-0 cursor-not-allowed rounded-full border-2 border-transparent opacity-80 ${
                             project.autoAllocationEnabled ? 'bg-teal-700' : 'bg-gray-300'
                           }`}
                         >
                           <span
-                            className={`pointer-events-none inline-block h-4 w-4 transform rounded-full bg-white shadow ring-0 transition duration-200 ease-in-out ${
+                            className={`pointer-events-none inline-block h-4 w-4 transform rounded-full bg-white shadow ring-0 ${
                               project.autoAllocationEnabled ? 'translate-x-4' : 'translate-x-0'
                             }`}
                           />
