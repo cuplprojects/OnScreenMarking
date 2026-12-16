@@ -198,6 +198,45 @@ export default function ScriptAllocation({ isTab = false }) {
   const [allocationsLoading, setAllocationsLoading] = useState(false);
   const [selectedAllocationIds, setSelectedAllocationIds] = useState([]);
   const [allExaminersList, setAllExaminersList] = useState([]);
+  const [hoveredExaminersPopover, setHoveredExaminersPopover] = useState(null);
+  const paperExaminersCacheRef = useRef({});
+
+  const getInitialsAvatar = (name = '') => {
+    const initials = String(name || 'E')
+      .trim()
+      .split(/\s+/)
+      .slice(0, 2)
+      .map(p => p[0]?.toUpperCase() || '')
+      .join('') || 'E';
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><rect width="40" height="40" rx="20" fill="#0f766e"/><text x="50%" y="54%" dominant-baseline="middle" text-anchor="middle" fill="#ffffff" font-family="Arial,sans-serif" font-size="15" font-weight="700">${initials}</text></svg>`;
+    return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
+  };
+
+  const handleExpertsMouseEnter = async (paper, e) => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    const key = paper.projectPaperId || paper.paperId;
+    const inlineExaminers = Array.isArray(paper.assignedExaminers) && paper.assignedExaminers.length > 0
+      ? paper.assignedExaminers
+      : paperExaminersCacheRef.current[key];
+
+    if (inlineExaminers) {
+      setHoveredExaminersPopover({ examiners: inlineExaminers, rect });
+      return;
+    }
+
+    setHoveredExaminersPopover({ examiners: [], loading: true, rect });
+    try {
+      const url = paper.projectPaperId
+        ? `/PaperExaminers/project-paper/${paper.projectPaperId}`
+        : `/PaperExaminers/paper/${paper.paperId}${projectId ? `?projectId=${projectId}` : ''}`;
+      const res = await apiCall(url, { hideErrorToast: true });
+      const list = Array.isArray(res) ? res : (res?.items || []);
+      paperExaminersCacheRef.current[key] = list;
+      setHoveredExaminersPopover(prev => (prev ? { examiners: list, loading: false, rect: prev.rect } : null));
+    } catch {
+      setHoveredExaminersPopover(prev => (prev ? { examiners: [], loading: false, rect: prev.rect } : null));
+    }
+  };
   const [targetReassignExaminerId, setTargetReassignExaminerId] = useState('');
   const [showReassignModal, setShowReassignModal] = useState(false);
   const [reassignLoading, setReassignLoading] = useState(false);
@@ -972,7 +1011,11 @@ export default function ScriptAllocation({ isTab = false }) {
                                 </span>
                               </td>
                               <td className="px-4 py-2.5 text-center">
-                                <span className="inline-flex items-center gap-1 bg-teal-50 text-teal-700 px-2.5 py-1 rounded-md text-[10px] font-black uppercase tracking-wider border border-teal-100">
+                                <span
+                                  onMouseEnter={(e) => (paper.expertsCount || 0) > 0 && handleExpertsMouseEnter(paper, e)}
+                                  onMouseLeave={() => setHoveredExaminersPopover(null)}
+                                  className="inline-flex items-center gap-1 bg-teal-50 text-teal-700 px-2.5 py-1 rounded-md text-[10px] font-black uppercase tracking-wider border border-teal-100 cursor-default"
+                                >
                                   <Users size={11} />
                                   {paper.expertsCount || 0}
                                 </span>
@@ -1315,6 +1358,54 @@ export default function ScriptAllocation({ isTab = false }) {
           </div>
         </div>
       )}
+      {hoveredExaminersPopover && (() => {
+        const { examiners: popExaminers, loading: popLoading, rect } = hoveredExaminersPopover;
+        const showBelow = rect.top < 240;
+        const top = showBelow ? rect.bottom + 8 : undefined;
+        const bottom = !showBelow ? (window.innerHeight - rect.top + 8) : undefined;
+        const right = Math.max(12, window.innerWidth - rect.right);
+        return (
+          <div
+            style={{ position: 'fixed', top, bottom, right, zIndex: 9999 }}
+            className="flex flex-col w-max min-w-[220px] max-w-xs bg-white/95 backdrop-blur-md text-gray-800 rounded-xl shadow-xl shadow-blue-900/10 p-3 border border-gray-200/90 pointer-events-none text-left"
+          >
+            <div className="flex items-center justify-between gap-2 pb-1.5 mb-2 border-b border-gray-100">
+              <span className="text-[10px] font-black uppercase tracking-wider text-teal-700 flex items-center gap-1.5">
+                <Users size={12} className="text-teal-600" />
+                Assigned Examiners ({popExaminers.length})
+              </span>
+            </div>
+            {popLoading ? (
+              <div className="text-[11px] text-gray-400 py-1">Loading...</div>
+            ) : popExaminers.length === 0 ? (
+              <div className="text-[11px] text-gray-400 py-1">No examiners assigned</div>
+            ) : (
+              <div className="space-y-2 max-h-48 overflow-y-auto custom-scrollbar pr-1">
+                {popExaminers.map((ex, idx) => {
+                  const exName = ex.name || ex.examinerName || ex.email || ex.examinerEmail || `Examiner #${ex.examinerId || ex.id}`;
+                  const exEmail = ex.email || ex.examinerEmail || '';
+                  const exImg = ex.profileImage || ex.avatar || getInitialsAvatar(exName);
+                  return (
+                    <div key={ex.examinerId || ex.id || idx} className="flex items-center gap-2.5 p-1 rounded-lg">
+                      <img src={exImg} alt="" className="w-6 h-6 rounded-full object-cover border border-teal-200 shadow-2xs shrink-0" />
+                      <div className="min-w-0 flex-1">
+                        <p className="font-bold text-gray-800 truncate text-[11px] leading-tight">
+                          {exName}
+                        </p>
+                        {exEmail && (
+                          <p className="text-[10px] text-gray-500 truncate leading-tight mt-0.5 font-medium">
+                            {exEmail}
+                          </p>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        );
+      })()}
     </div>
   );
 }
