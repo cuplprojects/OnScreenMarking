@@ -76,6 +76,9 @@ export default function ProjectDashboard() {
     return Promise.resolve({ items: [], totalCount: 0, page: 1, pageSize: 10, totalPages: 1 });
   }, [projectId]);
 
+  const [hoveredExaminersPopover, setHoveredExaminersPopover] = useState(null);
+  const [hoveredActionTooltip, setHoveredActionTooltip] = useState(null);
+
   const {
     items: papers,
     totalCount,
@@ -614,7 +617,14 @@ export default function ProjectDashboard() {
                             <td className="px-2 py-1.5 text-center text-emerald-600">{paper.completedScripts}</td>
                             <td className="px-3 py-1.5 text-center relative hover:z-40 focus-within:z-40">
                               {examiners.length > 0 ? (
-                                <div className="relative group/examiners inline-flex items-center gap-1 justify-center">
+                                <div
+                                  className="inline-flex items-center gap-1 justify-center"
+                                  onMouseEnter={(e) => {
+                                    const rect = e.currentTarget.getBoundingClientRect();
+                                    setHoveredExaminersPopover({ examiners, rect });
+                                  }}
+                                  onMouseLeave={() => setHoveredExaminersPopover(null)}
+                                >
                                   <span 
                                     className="px-2 py-0.5 bg-teal-50 text-teal-800 border border-teal-200 rounded text-[10.5px] font-bold max-w-[130px] truncate inline-block cursor-default" 
                                   >
@@ -627,44 +637,6 @@ export default function ProjectDashboard() {
                                       +{examiners.length - 1}
                                     </span>
                                   )}
-
-                                  {/* Tooltip popover showing all assigned examiners with avatar, name & email */}
-                                  <div
-                                    className={`absolute ${isTopRow ? 'top-full mt-2' : 'bottom-full mb-2'} right-0 hidden group-hover/examiners:flex flex-col w-max min-w-[220px] max-w-xs bg-white/95 backdrop-blur-md text-gray-800 rounded-xl shadow-xl shadow-blue-900/10 p-3 border border-gray-200/90 z-50 pointer-events-none text-left animate-in fade-in zoom-in-95 duration-150`}
-                                  >
-                                    <div className="flex items-center justify-between gap-2 pb-1.5 mb-2 border-b border-gray-100">
-                                      <span className="text-[10px] font-black uppercase tracking-wider text-teal-700 flex items-center gap-1.5">
-                                        <Users size={12} className="text-teal-600" />
-                                        All Assigned Examiners ({examiners.length})
-                                      </span>
-                                    </div>
-                                    <div className="space-y-2 max-h-48 overflow-y-auto custom-scrollbar pr-1">
-                                      {examiners.map((ex, idx) => {
-                                        const exName = ex.name || ex.email || `Examiner #${ex.id}`;
-                                        const exEmail = ex.email || '';
-                                        const exImg = ex.profileImage || getInitialsAvatar(exName);
-                                        return (
-                                          <div key={ex.id || idx} className="flex items-center gap-2.5 p-1 rounded-lg hover:bg-gray-50/80 transition-colors">
-                                            <img src={exImg} alt="" className="w-6 h-6 rounded-full object-cover border border-teal-200 shadow-2xs shrink-0" />
-                                            <div className="min-w-0 flex-1">
-                                              <p className="font-bold text-gray-800 truncate text-[11px] leading-tight">
-                                                {exName}
-                                              </p>
-                                              {exEmail && (
-                                                <p className="text-[10px] text-gray-500 truncate leading-tight mt-0.5 font-medium">
-                                                  {exEmail}
-                                                </p>
-                                              )}
-                                            </div>
-                                          </div>
-                                        );
-                                      })}
-                                    </div>
-                                    {/* Tooltip arrow */}
-                                    <div
-                                      className={`absolute ${isTopRow ? 'bottom-full border-b-white drop-shadow-[0_-1px_1px_rgba(0,0,0,0.06)]' : 'top-full border-t-white drop-shadow-[0_1px_1px_rgba(0,0,0,0.06)]'} right-3 border-4 border-transparent`}
-                                    ></div>
-                                  </div>
                                 </div>
                               ) : (
                                 <span className="text-[11px] text-gray-400 font-medium italic">Not Assigned</span>
@@ -673,12 +645,23 @@ export default function ProjectDashboard() {
                             <td onClick={(e) => e.stopPropagation()} className={`sticky right-0 z-10 group-hover:z-30 hover:z-30 focus-within:z-30 px-3 py-1.5 text-center whitespace-nowrap w-24 min-w-[90px] shadow-[-4px_0_6px_-2px_rgba(0,0,0,0.06)] border-l border-gray-100 ${activePaper?.paperId === paper.paperId ? 'bg-teal-50/80' : 'bg-white group-hover:bg-gray-50'}`}>
                               <div className="flex items-center justify-center">
                                 {(hasPermission('MANAGE_SECTIONS') || hasPermission('UPDATE_PAPER') || hasPermission('CREATE_PAPER')) && (
-                                  <div className="relative group/tooltip inline-block">
+                                  <div
+                                    className="inline-block"
+                                    onMouseEnter={(e) => {
+                                      const rect = e.currentTarget.getBoundingClientRect();
+                                      const subtitle = !isConfigured
+                                        ? (!paper.isSectionsConfigured ? "Open edit panel & configure sections" : `Balance marks: ${paper.configuredMarks}/${paper.maxMarks}`)
+                                        : `Sections configured (${paper.configuredMarks} marks) — Click to edit`;
+                                      setHoveredActionTooltip({ rect, subtitle });
+                                    }}
+                                    onMouseLeave={() => setHoveredActionTooltip(null)}
+                                  >
                                     <button
                                       type="button"
                                       onClick={(e) => {
                                         e.preventDefault();
                                         e.stopPropagation();
+                                        setHoveredActionTooltip(null);
                                         const newParams = new URLSearchParams(searchParams);
                                         newParams.set('tab', 'papers');
                                         newParams.set('editPaperId', encryptId(paper.paperId));
@@ -690,17 +673,6 @@ export default function ProjectDashboard() {
                                     >
                                       <Layers size={14} />
                                     </button>
-                                    <div className={`absolute ${isTopRow ? "top-full mt-2" : "bottom-full mb-2"} right-0 px-2.5 py-1.5 bg-gray-900 text-white text-[10px] rounded-lg shadow-xl opacity-0 invisible group-hover/tooltip:opacity-100 group-hover/tooltip:visible transition-all whitespace-nowrap z-50 pointer-events-none text-left`}>
-                                      <div className="font-bold text-gray-100 flex items-center gap-1">
-                                        <Layers size={10} className="text-indigo-400" /> Configure Paper
-                                      </div>
-                                      <div className="text-[9px] text-gray-300 font-normal mt-0.5">
-                                        {!isConfigured
-                                          ? (!paper.isSectionsConfigured ? "Open edit panel & configure sections" : `Balance marks: ${paper.configuredMarks}/${paper.maxMarks}`)
-                                          : `Sections configured (${paper.configuredMarks} marks) — Click to edit`}
-                                      </div>
-                                      <div className={`absolute ${isTopRow ? "bottom-full border-b-gray-900" : "top-full border-t-gray-900"} right-3 border-4 border-transparent`}></div>
-                                    </div>
                                   </div>
                                 )}
                               </div>
@@ -880,6 +852,69 @@ export default function ProjectDashboard() {
           </>
         )}
       </div>
+      {hoveredActionTooltip && (() => {
+        const { rect, subtitle } = hoveredActionTooltip;
+        const showBelow = rect.top < 120;
+        const top = showBelow ? rect.bottom + 8 : undefined;
+        const bottom = !showBelow ? (window.innerHeight - rect.top + 8) : undefined;
+        const right = Math.max(12, window.innerWidth - rect.right);
+        return (
+          <div
+            style={{ position: 'fixed', top, bottom, right, zIndex: 9999 }}
+            className="px-2.5 py-1.5 bg-gray-900 text-white text-[10px] rounded-lg shadow-xl whitespace-nowrap pointer-events-none text-left"
+          >
+            <div className="font-bold text-gray-100 flex items-center gap-1">
+              <Layers size={10} className="text-indigo-400" /> Configure Paper
+            </div>
+            <div className="text-[9px] text-gray-300 font-normal mt-0.5">
+              {subtitle}
+            </div>
+          </div>
+        );
+      })()}
+
+      {hoveredExaminersPopover && (() => {
+        const { examiners: popExaminers, rect } = hoveredExaminersPopover;
+        const showBelow = rect.top < 240;
+        const top = showBelow ? rect.bottom + 8 : undefined;
+        const bottom = !showBelow ? (window.innerHeight - rect.top + 8) : undefined;
+        const right = Math.max(12, window.innerWidth - rect.right);
+        return (
+          <div
+            style={{ position: 'fixed', top, bottom, right, zIndex: 9999 }}
+            className="flex flex-col w-max min-w-[220px] max-w-xs bg-white/95 backdrop-blur-md text-gray-800 rounded-xl shadow-xl shadow-blue-900/10 p-3 border border-gray-200/90 pointer-events-none text-left"
+          >
+            <div className="flex items-center justify-between gap-2 pb-1.5 mb-2 border-b border-gray-100">
+              <span className="text-[10px] font-black uppercase tracking-wider text-teal-700 flex items-center gap-1.5">
+                <Users size={12} className="text-teal-600" />
+                All Assigned Examiners ({popExaminers.length})
+              </span>
+            </div>
+            <div className="space-y-2 max-h-48 overflow-y-auto custom-scrollbar pr-1">
+              {popExaminers.map((ex, idx) => {
+                const exName = ex.name || ex.email || `Examiner #${ex.id}`;
+                const exEmail = ex.email || '';
+                const exImg = ex.profileImage || getInitialsAvatar(exName);
+                return (
+                  <div key={ex.id || idx} className="flex items-center gap-2.5 p-1 rounded-lg">
+                    <img src={exImg} alt="" className="w-6 h-6 rounded-full object-cover border border-teal-200 shadow-2xs shrink-0" />
+                    <div className="min-w-0 flex-1">
+                      <p className="font-bold text-gray-800 truncate text-[11px] leading-tight">
+                        {exName}
+                      </p>
+                      {exEmail && (
+                        <p className="text-[10px] text-gray-500 truncate leading-tight mt-0.5 font-medium">
+                          {exEmail}
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 }
