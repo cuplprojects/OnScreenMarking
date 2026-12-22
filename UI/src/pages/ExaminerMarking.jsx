@@ -28,6 +28,7 @@ import paperService from "../services/paperService";
 import userService from "../services/userService";
 import apiCall from "../services/api";
 import { useAuth } from "../context/AuthContext";
+import { getContextId } from "../utils/urlContext";
 import message from "../services/messageService";
 import { MarkingStatus } from "../constants/enums";
 import { decryptId, encryptId } from "../utils/encryption";
@@ -128,7 +129,7 @@ const ExaminerMarking = () => {
   
   // Get parameters from route param /marking/:scriptId, location state, or URL search params (decrypts if encrypted)
   const queryParams = new URLSearchParams(location.search);
-  const rawScriptId = routeScriptId || location.state?.scriptId || queryParams.get('scriptId');
+  const rawScriptId = routeScriptId || location.state?.scriptId || getContextId(queryParams, 'scriptId');
   const scriptId = rawScriptId ? decryptId(rawScriptId) : null;
   const rawPaperId = location.state?.paperId || queryParams.get('paperId');
   const [paperId, setPaperId] = useState(rawPaperId ? decryptId(rawPaperId) : null);

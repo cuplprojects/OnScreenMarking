@@ -31,6 +31,7 @@ import { subjectService, sectionService, paperService, questionTypeService } fro
 import { useEffect, useState, useMemo, useCallback } from 'react';
 import { useSearchParams, Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
+import { setContextId, useContextId } from '../utils/urlContext';
 import apiCall from '../services/api';
 import { decryptId, encryptId } from '../utils/encryption';
 import { useBreadcrumb } from '../context/BreadcrumbContext';
@@ -38,11 +39,13 @@ import message from '../services/messageService';
 
 export default function SectionConfig() {
   const [searchParams, setSearchParams] = useSearchParams();
-  const encryptedProjectId = searchParams.get('projectId');
-  const projectId = encryptedProjectId ? decryptId(encryptedProjectId) : null;
-  const urlSubjectId = searchParams.get('subjectId') ? parseInt(decryptId(searchParams.get('subjectId')), 10) : null;
-  const urlPaperId = searchParams.get('paperId') ? parseInt(decryptId(searchParams.get('paperId')), 10) : null;
-  const editBatchId = searchParams.get('editBatch') ? parseInt(searchParams.get('editBatch'), 10) : null;
+  const projectId = useContextId('projectId');
+  const rawSubjId = useContextId('subjectId');
+  const rawPaperId = useContextId('paperId');
+  const rawEditBatch = useContextId('editBatch');
+  const urlSubjectId = rawSubjId ? parseInt(rawSubjId, 10) : null;
+  const urlPaperId = rawPaperId ? parseInt(rawPaperId, 10) : null;
+  const editBatchId = rawEditBatch ? parseInt(rawEditBatch, 10) : null;
   const isProjectMode = Boolean(projectId && urlPaperId);
   const { userType, hasPermission } = useAuth();
   const { setBreadcrumb } = useBreadcrumb();
@@ -52,13 +55,11 @@ export default function SectionConfig() {
     const fromParam = searchParams.get('from');
     if (fromParam === 'papers') {
       const targetPath = userType === 'admin' ? '/admin/papers' : '/papers';
-      const params = new URLSearchParams();
-      if (encryptedProjectId) params.set('projectId', encryptedProjectId);
-      const paperIdToEdit = searchParams.get('paperId') || (selectedPaper?.paperId ? String(selectedPaper.paperId) : null);
+      const paperIdToEdit = rawPaperId || (selectedPaper?.paperId ? String(selectedPaper.paperId) : null);
       if (paperIdToEdit) {
-        params.set('editPaperId', paperIdToEdit);
+        setContextId('editPaperId', paperIdToEdit);
       }
-      navigate(`${targetPath}?${params.toString()}`);
+      navigate(targetPath);
       return;
     }
     navigate(-1);
@@ -125,30 +126,18 @@ export default function SectionConfig() {
       const fromParam = searchParams.get('from');
       const isFromPapers = fromParam === 'papers';
 
-      let parentPath = isFromPapers
+      const parentPath = isFromPapers
         ? (userType === 'admin' ? '/admin/papers' : '/papers')
         : (userType === 'admin' ? '/admin/sessions' : '/sessions');
-
-      if (isFromPapers && encryptedProjectId) {
-        parentPath += `?projectId=${encryptedProjectId}`;
-        const paperIdToEdit = searchParams.get('paperId') || (selectedPaper?.paperId ? String(selectedPaper.paperId) : null);
-        if (paperIdToEdit) {
-          parentPath += `&editPaperId=${paperIdToEdit}`;
-        }
-      }
 
       const parentLabel = isFromPapers ? 'Paper Management' : 'Sessions & Projects';
       const parentIcon = isFromPapers ? 'FileText' : 'Calendar';
 
       let configPath = userType === 'admin'
-        ? `/admin/section-config?projectId=${encryptedProjectId}`
-        : `/section-config?projectId=${encryptedProjectId}`;
+        ? '/admin/section-config'
+        : '/section-config';
 
-      const subjectIdParam = searchParams.get('subjectId');
-      const paperIdParam = searchParams.get('paperId');
-      if (subjectIdParam) configPath += `&subjectId=${subjectIdParam}`;
-      if (paperIdParam) configPath += `&paperId=${paperIdParam}`;
-      if (fromParam) configPath += `&from=${fromParam}`;
+      if (fromParam) configPath += `?from=${fromParam}`;
 
       setBreadcrumb([
         { label: parentLabel, path: parentPath, icon: parentIcon },
@@ -157,11 +146,11 @@ export default function SectionConfig() {
       fetchQuestionTypes();
       fetchSectionMasters();
     }
-  }, [projectId, encryptedProjectId, userType, searchParams, selectedPaper]);
+  }, [projectId, userType, searchParams, selectedPaper]);
 
   const fetchSectionMasters = async () => {
     try {
-      const data = await sectionService.getSectionMasters({ all: true, pageSize: 100 });
+      const data = await sectionService.getSectionMasters({ all: true, pageSize: 1000 });
       // Backend returns paginated response: { items, totalCount, page, pageSize, totalPages }
       const items = data?.items || (Array.isArray(data) ? data : []);
       setSectionMasters(items);
@@ -1173,9 +1162,17 @@ export default function SectionConfig() {
           return false;
         }
 
-        const cleanGroup = (g) => (g || '').trim().toLowerCase();
+        const cleanGroup = (g, secName) => {
+          const val = (g || '').trim().toLowerCase();
+          if (!val) return '';
+          const sName = (secName || '').trim().toLowerCase();
+          if (sName && (val === sName || val === `opt_${sName}` || val === `opt-${sName}`)) {
+            return '';
+          }
+          return val;
+        };
 
-        if (cleanGroup(cq.optionalGroupCode) !== cleanGroup(eq.optionalGroupCode)) {
+        if (cleanGroup(cq.optionalGroupCode, cSec.name) !== cleanGroup(eq.optionalGroupCode, eSec.name)) {
           return false;
         }
       }

@@ -1,11 +1,13 @@
-import { useEffect } from 'react';
+import { useEffect, useLayoutEffect } from 'react';
 import {
   BrowserRouter as Router,
   Routes,
   Route,
   Navigate,
   useLocation,
+  useNavigate,
 } from 'react-router-dom';
+import { extractAndStripUrlIds, notifyContextChange } from './utils/urlContext';
 
 import { BreadcrumbProvider } from './context/BreadcrumbContext';
 import { AuthProvider, useAuth } from './context/AuthContext';
@@ -182,15 +184,15 @@ function AppRoutes() {
               path="/projects" 
               element={hasPermission("READ_PROJECT") ? <ProjectManagement /> : isAuthenticated ? <Navigate to="/" replace /> : null} 
             />
+            <Route 
+              path="/admin/question-types" 
+              element={hasPermission("MANAGE_QUESTIONS") ? <QuestionTypeMaster /> : isAuthenticated ? <Navigate to="/" replace /> : null} 
+            />
+            <Route 
+              path="/question-types" 
+              element={hasPermission("MANAGE_QUESTIONS") ? <QuestionTypeMaster /> : isAuthenticated ? <Navigate to="/" replace /> : null} 
+            />
           </Route>
-          <Route 
-            path="/admin/question-types" 
-            element={hasPermission("MANAGE_QUESTIONS") ? <QuestionTypeMaster /> : isAuthenticated ? <Navigate to="/" replace /> : null} 
-          />
-          <Route 
-            path="/question-types" 
-            element={hasPermission("MANAGE_QUESTIONS") ? <QuestionTypeMaster /> : isAuthenticated ? <Navigate to="/" replace /> : null} 
-          />
 
           {/* Papers Management (Project Context) */}
           <Route 
@@ -328,7 +330,16 @@ function AppRoutes() {
 }
 
 function ScrollToTop() {
-  const { pathname, search } = useLocation();
+  const { pathname, search, state } = useLocation();
+  const navigate = useNavigate();
+
+  useLayoutEffect(() => {
+    const cleanUrl = extractAndStripUrlIds(pathname, search);
+    if (cleanUrl) {
+      notifyContextChange();
+      navigate(cleanUrl, { replace: true, state });
+    }
+  }, [pathname, search, state, navigate]);
 
   useEffect(() => {
     window.scrollTo(0, 0);

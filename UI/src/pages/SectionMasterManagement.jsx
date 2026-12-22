@@ -126,7 +126,7 @@ export default function SectionMasterManagement() {
   // Fetch all batches across all pages for comprehensive duplicate detection & previewing
   const loadAllBatches = useCallback(async () => {
     try {
-      const res = await sectionService.getSectionMasters({ all: true, pageSize: 100 });
+      const res = await sectionService.getSectionMasters({ all: true, pageSize: 1000 });
       const items = res?.items || (Array.isArray(res) ? res : []);
       const map = {};
       items.forEach(sec => {
@@ -292,9 +292,17 @@ export default function SectionMasterManagement() {
           return false;
         }
 
-        const cleanGroup = (g) => (g || '').trim().toLowerCase();
+        const cleanGroup = (g, secName) => {
+          const val = (g || '').trim().toLowerCase();
+          if (!val) return '';
+          const sName = (secName || '').trim().toLowerCase();
+          if (sName && (val === sName || val === `opt_${sName}` || val === `opt-${sName}`)) {
+            return '';
+          }
+          return val;
+        };
 
-        if (cleanGroup(cq.optionalGroupCode) !== cleanGroup(eq.optionalGroupCode)) {
+        if (cleanGroup(cq.optionalGroupCode, cSec.name) !== cleanGroup(eq.optionalGroupCode, eSec.name)) {
           return false;
         }
       }

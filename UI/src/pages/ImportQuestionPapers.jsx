@@ -4,6 +4,7 @@ import {
   Upload, FileText, CheckCircle2, AlertCircle, ArrowLeft, X, Folder, FileCheck, Search, Info, Loader, ChevronDown
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { setContextId, useContextId } from '../utils/urlContext';
 import { useBreadcrumb } from '../context/BreadcrumbContext';
 import { decryptId, encryptId } from '../utils/encryption';
 import paperService from '../services/paperService';
@@ -28,14 +29,14 @@ const detectCatchHint = (filename) => {
 
 export default function ImportQuestionPapers() {
   const [searchParams, setSearchParams] = useSearchParams();
-  const encryptedProjectId = searchParams.get('projectId');
-  const initialProjectId = encryptedProjectId ? (decryptId(encryptedProjectId) || '') : '';
+  const initialProjectId = useContextId('projectId') || '';
 
+  const contextProjectId = useContextId('projectId');
   const [selectedProjectId, setSelectedProjectId] = useState(initialProjectId);
   const [projects, setProjects] = useState([]);
   const [loadingProjects, setLoadingProjects] = useState(false);
 
-  const universityId = searchParams.get('universityId');
+  const universityId = useContextId('universityId');
   const { userType, user, hasPermission } = useAuth();
   const userUniversityId = user?.universityId;
   const activeUniversityId = userType === "coordinator" ? userUniversityId : universityId;
@@ -80,47 +81,35 @@ export default function ImportQuestionPapers() {
   }, [activeUniversityId]);
 
   useEffect(() => {
-    if (encryptedProjectId) {
-      const decrypted = decryptId(encryptedProjectId);
-      if (decrypted && decrypted !== selectedProjectId) {
-        setSelectedProjectId(decrypted);
+    if (contextProjectId) {
+      if (contextProjectId !== selectedProjectId) {
+        setSelectedProjectId(contextProjectId);
       }
     } else {
       setSelectedProjectId('');
     }
-  }, [encryptedProjectId]);
+  }, [contextProjectId]);
 
   const handleProjectChange = (newProjId) => {
     if (!newProjId) {
       setSelectedProjectId('');
-      sessionStorage.removeItem('selectedProjectId');
-      setSearchParams(prev => {
-        const next = new URLSearchParams(prev);
-        next.delete('projectId');
-        return next;
-      });
+      setContextId('projectId', null);
       setUploadResult(null);
       return;
     }
 
     setSelectedProjectId(newProjId);
-    sessionStorage.setItem('selectedProjectId', newProjId);
-    const newEncrypted = encryptId(newProjId);
-    setSearchParams(prev => {
-      const next = new URLSearchParams(prev);
-      next.set('projectId', newEncrypted);
-      return next;
-    });
+    setContextId('projectId', newProjId);
     setUploadResult(null);
   };
 
   useEffect(() => {
     const basePath = userType === 'admin' ? '/admin/papers' : '/papers';
     setBreadcrumb([
-      { label: 'Paper Management', path: `${basePath}?projectId=${effectiveEncryptedProjectId || ''}&universityId=${universityId || ''}`, icon: 'FileText' },
+      { label: 'Paper Management', path: basePath, icon: 'FileText' },
       { label: 'Bulk Import Question Papers', path: `/import-question-papers`, icon: 'Upload' }
     ]);
-  }, [userType, effectiveEncryptedProjectId, universityId, setBreadcrumb]);
+  }, [userType, setBreadcrumb]);
 
   const handleFileSelect = (e) => {
     const files = Array.from(e.target.files || []).filter(f => f.name.toLowerCase().endsWith('.pdf'));
@@ -597,7 +586,7 @@ export default function ImportQuestionPapers() {
 
               <div className="p-4 sm:p-5 flex items-center justify-between border-t border-gray-100 bg-gray-50/30">
                 <button
-                  onClick={() => navigate(`${backPath}?projectId=${effectiveEncryptedProjectId || ''}&universityId=${universityId || ''}`)}
+                  onClick={() => navigate(backPath)}
                   className="bg-teal-700 hover:bg-teal-800 text-white font-extrabold text-xs uppercase tracking-wider py-2 px-5 rounded-lg transition-all shadow-sm flex items-center gap-2 cursor-pointer"
                 >
                   <ArrowLeft size={14} /> Return to Papers Management

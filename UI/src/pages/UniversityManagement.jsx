@@ -19,7 +19,8 @@ export default function UniversityManagement() {
   const [formData, setFormData] = useState({
     universityName: '',
     isActive: true,
-    isFaceDetectionEnabled: false
+    isFaceDetectionEnabled: false,
+    paperCodeCatch: false
   });
   const [saving, setSaving] = useState(false);
   const [universityToDelete, setUniversityToDelete] = useState(null);
@@ -59,7 +60,8 @@ export default function UniversityManagement() {
       const payload = {
         universityName: formData.universityName,
         isActive: formData.isActive,
-        ...(isAdmin ? { isFaceDetectionEnabled: Boolean(formData.isFaceDetectionEnabled) } : {})
+        ...(isAdmin ? { isFaceDetectionEnabled: Boolean(formData.isFaceDetectionEnabled) } : {}),
+        paperCodeCatch: Boolean(formData.paperCodeCatch)
       };
       if (editingId) {
         await universityService.updateUniversity(editingId, payload);
@@ -68,7 +70,7 @@ export default function UniversityManagement() {
         await universityService.createUniversity(payload);
         message.success('University created successfully');
       }
-      setFormData({ universityName: '', isActive: true, isFaceDetectionEnabled: false });
+      setFormData({ universityName: '', isActive: true, isFaceDetectionEnabled: false, paperCodeCatch: false });
       setEditingId(null);
       setShowFormModal(false);
       refreshUniversities();
@@ -84,7 +86,8 @@ export default function UniversityManagement() {
     setFormData({
       universityName: university.universityName,
       isActive: university.isActive,
-      isFaceDetectionEnabled: Boolean(university.isFaceDetectionEnabled)
+      isFaceDetectionEnabled: Boolean(university.isFaceDetectionEnabled),
+      paperCodeCatch: Boolean(university.paperCodeCatch)
     });
     setEditingId(university.universityId);
     setShowFormModal(true);
@@ -423,6 +426,35 @@ export default function UniversityManagement() {
                   {isAdmin
                     ? 'When On, examiners must have an active camera with their face detected to view, annotate, save, or submit scripts.'
                     : 'Only users with the Admin role can modify face detection settings.'}
+                </p>
+              </div>
+
+              <div>
+                <label className="block text-[10px] font-black text-gray-500 uppercase tracking-widest mb-1.5">
+                  Paper Code = Catch No
+                </label>
+                <div className="flex items-center gap-6 text-xs text-gray-700 bg-gray-50/50 border border-gray-200 px-4 py-2 rounded-xl">
+                  <label className="flex items-center gap-2 select-none cursor-pointer">
+                    <input
+                      type="radio"
+                      checked={formData.paperCodeCatch === true}
+                      onChange={() => setFormData({ ...formData, paperCodeCatch: true })}
+                      className="w-3.5 h-3.5 text-teal-700 focus:ring-teal-500 accent-teal-600"
+                    />
+                    <span className="font-semibold">On</span>
+                  </label>
+                  <label className="flex items-center gap-2 select-none cursor-pointer">
+                    <input
+                      type="radio"
+                      checked={formData.paperCodeCatch === false}
+                      onChange={() => setFormData({ ...formData, paperCodeCatch: false })}
+                      className="w-3.5 h-3.5 text-teal-700 focus:ring-teal-500 accent-teal-600"
+                    />
+                    <span className="font-semibold">Off</span>
+                  </label>
+                </div>
+                <p className="text-[10px] text-gray-400 mt-1">
+                  When On, Catch No is automatically set to the Paper Code whenever papers are created or updated.
                 </p>
               </div>
             </form>

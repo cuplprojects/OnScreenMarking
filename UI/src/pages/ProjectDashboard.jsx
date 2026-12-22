@@ -18,6 +18,7 @@ import {
 import { useTable } from '../services/tableService';
 import TablePagination from '../components/TablePagination';
 import { useAuth } from '../context/AuthContext';
+import { setContextId, useContextId } from '../utils/urlContext';
 import { useBreadcrumb } from '../context/BreadcrumbContext';
 import { decryptId, encryptId } from '../utils/encryption';
 import apiCall from '../services/api';
@@ -42,11 +43,9 @@ const getInitialsAvatar = (name) => {
 export default function ProjectDashboard() {
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
-  const encryptedProjectId = searchParams.get('projectId');
-  const projectId = encryptedProjectId ? decryptId(encryptedProjectId) : null;
-  
   const { userType, universityId: userUniversityId, hasPermission } = useAuth();
   const { setBreadcrumb } = useBreadcrumb();
+  const projectId = useContextId('projectId');
   const activeUniversityId = userUniversityId;
 
   const [project, setProject] = useState(null);
@@ -206,14 +205,13 @@ export default function ProjectDashboard() {
     else if (activeTab === 'attendance') { tabLabel = 'Attendance & Logs'; tabIcon = 'Zap'; }
 
     const crumbs = [
-      { label: 'Coordinator Dashboard', path: '/coordinator/dashboard', icon: 'LayoutDashboard' },
-      { label: 'Project Dashboard', path: `/project-dashboard?projectId=${encryptedProjectId}`, icon: 'Layers' }
+      { label: 'Project Dashboard', path: `/project-dashboard`, icon: 'Layers' }
     ];
     if (activeTab !== 'project-dashboard') {
-      crumbs.push({ label: tabLabel, path: `/project-dashboard?projectId=${encryptedProjectId}&tab=${activeTab}`, icon: tabIcon });
+      crumbs.push({ label: tabLabel, path: `/project-dashboard?tab=${activeTab}`, icon: tabIcon });
     }
     setBreadcrumb(crumbs);
-  }, [encryptedProjectId, activeTab, setBreadcrumb]);
+  }, [projectId, activeTab, setBreadcrumb]);
 
   useEffect(() => {
     setSelectedPaper(null);
@@ -360,19 +358,6 @@ export default function ProjectDashboard() {
             </div>
             <div className="p-1.5 bg-teal-50 rounded-xl text-teal-700"><FileText size={14} /></div>
           </div>
-          
-          {(stats.papersCount === 0 || stats.unconfiguredPapersCount > 0) && (hasPermission('CREATE_PAPER') || hasPermission('MANAGE_SECTIONS')) && (
-            <Link 
-              to={userType === 'admin' 
-                ? `/admin/project-dashboard?projectId=${encryptedProjectId}&tab=papers` 
-                : `/project-dashboard?projectId=${encryptedProjectId}&tab=papers`}
-              onClick={(e) => e.stopPropagation()}
-              className="w-full flex items-center justify-center gap-1.5 px-2 py-0.5 mt-0.5 bg-teal-50 hover:bg-teal-100 text-teal-700 rounded-lg text-[10px] font-bold uppercase tracking-wider transition-colors"
-            >
-              <Layers size={12} />
-              Configure Sections & Papers
-            </Link>
-          )}
         </div>
 
         {/* Total Scripts */}
@@ -403,19 +388,6 @@ export default function ProjectDashboard() {
             </div>
             <div className="p-1.5 bg-amber-50 rounded-xl text-amber-600"><AlertCircle size={14} /></div>
           </div>
-          
-          {stats.pendingScripts > 0 && hasPermission('CREATE_ALLOCATION') && (
-            <Link 
-              to={userType === 'admin' 
-                ? `/admin/allocate-scripts?projectId=${encryptedProjectId}` 
-                : `/allocate-scripts?projectId=${encryptedProjectId}`}
-              onClick={(e) => e.stopPropagation()}
-              className="w-full flex items-center justify-center gap-1.5 px-2 py-0.5 mt-0.5 bg-amber-100 hover:bg-amber-200 text-amber-700 rounded-lg text-[10px] font-bold uppercase tracking-wider transition-colors"
-            >
-              <Zap size={12} />
-              Allocate Scripts
-            </Link>
-          )}
         </div>
 
         {/* In Progress */}
@@ -432,17 +404,6 @@ export default function ProjectDashboard() {
             </div>
             <div className="p-1.5 bg-teal-50 rounded-xl text-teal-700"><Clock size={14} /></div>
           </div>
-
-          <Link 
-            to={userType === 'admin' 
-              ? `/admin/deallocate-scripts?projectId=${encryptedProjectId}` 
-              : `/deallocate-scripts?projectId=${encryptedProjectId}`}
-            onClick={(e) => e.stopPropagation()}
-            className="w-full flex items-center justify-center gap-1.5 px-2 py-0.5 mt-0.5 bg-teal-100 hover:bg-teal-200 text-teal-800 rounded-lg text-[10px] font-bold uppercase tracking-wider transition-colors"
-          >
-            <Sliders size={12} />
-            Deallocate & Overwrite
-          </Link>
         </div>
 
         {/* Completed */}
@@ -516,7 +477,7 @@ export default function ProjectDashboard() {
               <div className="flex flex-wrap sm:flex-nowrap items-center gap-2">
                 
                 
-                {stats.pendingScripts > 0 && project?.isActive !== false && (
+                {/* {stats.pendingScripts > 0 && project?.isActive !== false && (
                   <button
                     onClick={handleAutoAllocateProject}
                     disabled={isBulkAutoAllocating}
@@ -525,7 +486,7 @@ export default function ProjectDashboard() {
                     <Zap size={12} className={isBulkAutoAllocating ? "animate-pulse" : ""} />
                     {isBulkAutoAllocating ? "Allocating..." : "Auto-Allocate All"}
                   </button>
-                )}
+                )} */}
 
                 {/* Search input */}
                 <div className="relative flex items-center bg-white px-2.5 py-1.5 rounded-xl border border-gray-200 focus-within:border-teal-500 focus-within:ring-2 focus-within:ring-teal-100 shadow-sm w-full sm:w-56 min-w-[180px] transition-all">
@@ -662,11 +623,9 @@ export default function ProjectDashboard() {
                                         e.preventDefault();
                                         e.stopPropagation();
                                         setHoveredActionTooltip(null);
-                                        const newParams = new URLSearchParams(searchParams);
-                                        newParams.set('tab', 'papers');
-                                        newParams.set('editPaperId', encryptId(paper.paperId));
+                                        setContextId('editPaperId', paper.paperId);
                                         const basePath = userType === 'admin' ? '/admin/project-dashboard' : '/project-dashboard';
-                                        navigate(`${basePath}?${newParams.toString()}`);
+                                        navigate(`${basePath}?tab=papers`);
                                       }}
                                       aria-label={`Configure ${paper.paperCode || 'paper'}`}
                                       className="p-1.5 text-indigo-700 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200/80 rounded-lg transition-all block shadow-2xs cursor-pointer"

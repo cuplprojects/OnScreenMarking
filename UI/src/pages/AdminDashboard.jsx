@@ -20,6 +20,7 @@ import {
   ArrowUpDown
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { setContextId } from '../utils/urlContext';
 import apiCall from '../services/api';
 import { useTable } from '../services/tableService';
 import TablePagination from '../components/TablePagination';
@@ -419,7 +420,8 @@ export default function AdminDashboard() {
                           <td className="px-5 py-2.5 text-right">
                             <div className="flex justify-end gap-1.5">
                               <Link 
-                                to={`/admin/departments?universityId=${uni.universityId}`}
+                                to="/admin/departments"
+                                onClick={() => setContextId('universityId', uni.universityId)}
                                 className="px-2.5 py-1 bg-white hover:bg-teal-50 text-gray-700 border border-gray-200 rounded-lg font-bold text-[9px] uppercase tracking-wider transition-all hover:border-teal-400 hover:text-teal-700 shrink-0"
                               >
                                 Config University

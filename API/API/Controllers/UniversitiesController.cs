@@ -92,6 +92,7 @@ namespace API.Controllers
                         u.UniversityName,
                         u.IsActive,
                         u.IsFaceDetectionEnabled,
+                        u.PaperCodeCatch,
                         u.CreatedAt,
                         u.UpdatedAt,
                         AssignmentTypes = u.AssignmentTypes.Select(at => new
@@ -189,6 +190,7 @@ namespace API.Controllers
                     UniversityName = trimmedName,
                     IsActive = dto.IsActive,
                     IsFaceDetectionEnabled = isAdmin ? (dto.IsFaceDetectionEnabled ?? false) : false,
+                    PaperCodeCatch = dto.PaperCodeCatch ?? false,
                     CreatedAt = DateTime.UtcNow,
                     UpdatedAt = DateTime.UtcNow
                 };
@@ -229,6 +231,11 @@ namespace API.Controllers
                         return StatusCode(403, new { success = false, message = "Only admin users can edit face detection settings." });
 
                     existingUniversity.IsFaceDetectionEnabled = dto.IsFaceDetectionEnabled.Value;
+                }
+
+                if (dto.PaperCodeCatch.HasValue)
+                {
+                    existingUniversity.PaperCodeCatch = dto.PaperCodeCatch.Value;
                 }
 
                 existingUniversity.UniversityName = trimmedName;
@@ -417,6 +424,7 @@ namespace API.Controllers
                         u.UniversityName,
                         u.IsActive,
                         u.IsFaceDetectionEnabled,
+                        u.PaperCodeCatch,
                         u.CreatedAt,
                         u.UpdatedAt,
                         Departments = u.Departments.Select(d => new { d.DepartmentId }).ToList(),
@@ -665,6 +673,42 @@ namespace API.Controllers
                 return StatusCode(500, new { success = false, message = "An unexpected error occurred while processing your request." });
             }
         }
+
+        [HttpPut("{id}/paper-code-catch")]
+        public async Task<IActionResult> UpdatePaperCodeCatch(int id, [FromBody] PaperCodeCatchDto dto)
+        {
+            try
+            {
+                var existingUniversity = await _context.Universities.FindAsync(id);
+                if (existingUniversity == null)
+                    return NotFound(new { success = false, message = "University not found" });
+
+                if (!IsAdminUser())
+                {
+                    var userIdClaim = User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value ?? User.FindFirst("userId")?.Value;
+                    int.TryParse(userIdClaim, out int currentUserId);
+                    var currentUser = await _context.Users.FirstOrDefaultAsync(u => u.Id == currentUserId);
+                    var role = currentUser != null ? await _context.Roles.FirstOrDefaultAsync(r => r.RoleName == currentUser.UserType) : null;
+                    if (currentUser == null || currentUser.UniversityId != id || (role?.HierarchyLevel ?? 99) > 2)
+                        return StatusCode(403, new { success = false, message = "Only Coordinator and above roles can update this setting for their university." });
+                }
+
+                existingUniversity.PaperCodeCatch = dto.PaperCodeCatch;
+                existingUniversity.UpdatedAt = DateTime.UtcNow;
+                await _context.SaveChangesAsync();
+
+                return Ok(new { success = true, paperCodeCatch = existingUniversity.PaperCodeCatch });
+            }
+            catch (Exception)
+            {
+                return StatusCode(500, new { success = false, message = "An unexpected error occurred while processing your request." });
+            }
+        }
+    }
+
+    public class PaperCodeCatchDto
+    {
+        public bool PaperCodeCatch { get; set; }
     }
 
     public class UniversityUpsertDto
@@ -672,6 +716,7 @@ namespace API.Controllers
         public string UniversityName { get; set; } = string.Empty;
         public bool IsActive { get; set; } = true;
         public bool? IsFaceDetectionEnabled { get; set; }
+        public bool? PaperCodeCatch { get; set; }
     }
 
     public class UniversityAssignmentSettingDto

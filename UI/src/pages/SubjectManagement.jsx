@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
+import { useContextId } from '../utils/urlContext';
 import { useConfigHeader } from '../context/ConfigHeaderContext';
 import { UniversityConfigTabBar } from '../components/UniversityConfigHeader';
 import subjectService from '../services/subjectService';
@@ -27,9 +28,8 @@ import {
 import message from '../services/messageService';
 
 export default function SubjectManagement() {
-  const [searchParams] = useSearchParams();
-  const departmentId = searchParams.get('departmentId');
-  const universityId = searchParams.get('universityId');
+  const departmentId = useContextId('departmentId');
+  const universityId = useContextId('universityId');
   const { userType, universityId: userUniversityId, hasPermission } = useAuth();
   const activeUniversityId = userType === 'coordinator' ? userUniversityId : universityId;
 

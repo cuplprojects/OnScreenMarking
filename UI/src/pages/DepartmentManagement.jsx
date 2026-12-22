@@ -1,6 +1,7 @@
 import { useState, useCallback, useEffect } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
+import { useContextId } from '../utils/urlContext';
 import { useConfigHeader } from '../context/ConfigHeaderContext';
 import { UniversityConfigTabBar } from '../components/UniversityConfigHeader';
 import departmentService from '../services/departmentService';
@@ -20,8 +21,7 @@ import {
 import message from '../services/messageService';
 
 export default function DepartmentManagement() {
-  const [searchParams] = useSearchParams();
-  const universityId = searchParams.get('universityId');
+  const universityId = useContextId('universityId');
   const { userType, universityId: userUniversityId, hasPermission } = useAuth();
 
   // For coordinators, use their university ID; for admins, use URL param

@@ -3,16 +3,19 @@ import { Plus, Trash2, Layers, X, Download, Upload } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { questionTypeService } from '../services';
 import { useBreadcrumb } from '../context/BreadcrumbContext';
+import { useConfigHeader } from '../context/ConfigHeaderContext';
 import message from '../services/messageService';
 import MasterImportModal from '../components/MasterImportModal';
 import TablePagination from '../components/TablePagination';
 import { useTable } from '../services/tableService';
 import { MASTER_TEMPLATES } from '../constants/masterTemplates';
 import { downloadMasterExcelTemplate } from '../utils/masterExcel';
+import { UniversityConfigTabBar } from '../components/UniversityConfigHeader';
 
 export default function QuestionTypeMaster() {
   const { userType, hasPermission } = useAuth();
   const { setBreadcrumb } = useBreadcrumb();
+  const { setConfigHeader } = useConfigHeader();
   
   const [showForm, setShowForm] = useState(false);
   const [showImportModal, setShowImportModal] = useState(false);
@@ -33,6 +36,8 @@ export default function QuestionTypeMaster() {
     setPage,
     pageSize,
     setPageSize,
+    search,
+    setSearch,
     loading,
     error,
     setError,
@@ -102,57 +107,30 @@ export default function QuestionTypeMaster() {
     setShowForm(false);
   };
 
-  return (
-    <div className="min-h-screen bg-transparent w-full max-w-none px-4 py-3 lg:px-8 lg:py-4">
-      <div className="w-full space-y-4">
-        {/* Header */}
-        <div className="bg-white px-4 py-2.5 rounded-xl border border-gray-100 shadow-sm">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div>
-              <h1 className="text-xl font-black text-gray-900 tracking-tight leading-none">
-                Question Types
-              </h1>
-              <p className="text-xs text-gray-500 mt-1">Define question type tags for section setup (e.g. MCQ, SA, LA)</p>
-            </div>
-            {hasPermission('MANAGE_QUESTIONS') && (
-              <div className="flex items-center gap-2 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => {
-                    downloadMasterExcelTemplate(MASTER_TEMPLATES.questionTypes);
-                    message.success('Downloaded question types template.');
-                  }}
-                  className="flex items-center gap-1.5 px-3 py-2 bg-gray-100 hover:bg-gray-200 text-gray-700 border border-gray-200 rounded-md font-bold text-[10px] uppercase tracking-wider transition-all shadow-sm shrink-0 cursor-pointer"
-                >
-                  <Download size={13} />
-                  <span>Template</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setShowImportModal(true)}
-                  className="flex items-center gap-1.5 px-3 py-2 bg-gray-100 hover:bg-gray-200 text-gray-700 border border-gray-200 rounded-md font-bold text-[10px] uppercase tracking-wider transition-all shadow-sm shrink-0 cursor-pointer"
-                >
-                  <Upload size={13} />
-                  <span>Import Excel</span>
-                </button>
-                <button
-                  onClick={() => setShowForm(!showForm)}
-                  className={`flex items-center gap-1.5 px-4 py-2 rounded-md font-bold text-[10px] uppercase tracking-wider transition-all shadow-sm hover:shadow shrink-0 cursor-pointer ${
-                    showForm 
-                      ? 'bg-gray-100 text-gray-700 hover:bg-gray-200 border border-gray-200' 
-                      : 'bg-teal-700 hover:bg-teal-800 text-white'
-                  }`}
-                >
-                  <Plus size={13} className={showForm ? 'rotate-45 transition-transform' : 'transition-transform'} />
-                  <span>{showForm ? 'Cancel' : 'Add Type'}</span>
-                </button>
-              </div>
-            )}
-          </div>
-        </div>
+  useEffect(() => {
+    const canManage = hasPermission('MANAGE_QUESTIONS');
+    setConfigHeader({
+      title: 'Question Types',
+      search,
+      setSearch,
+      searchPlaceholder: 'Search question types…',
+      onDownloadTemplate: canManage ? () => {
+        downloadMasterExcelTemplate(MASTER_TEMPLATES.questionTypes);
+        message.success('Downloaded question types template.');
+      } : undefined,
+      onOpenImport: canManage ? () => setShowImportModal(true) : undefined,
+      actionLabel: canManage ? 'Add Type' : undefined,
+      onAction: canManage ? () => setShowForm(true) : undefined,
+      count: totalCount,
+    });
+    return () => setConfigHeader(null);
+  }, [search, setSearch, setConfigHeader, totalCount, hasPermission]);
 
-        {/* List */}
-        <div className="bg-white rounded-2xl border border-gray-100 shadow-sm overflow-hidden animate-fade-in">
+  return (
+    <div className="w-full space-y-4">
+      <div className="bg-white rounded-xl border border-gray-100 shadow-sm overflow-hidden">
+        <UniversityConfigTabBar />
+        <div>
           {loading && questionTypes.length === 0 ? (
             <div className="p-12 text-center text-gray-400 font-bold text-xs flex flex-col items-center gap-3">
               <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-teal-600"></div>
@@ -177,20 +155,20 @@ export default function QuestionTypeMaster() {
                 position="top"
               />
               <div className="py-2.5 bg-gray-50 border-b border-gray-100 flex items-center justify-between md:px-6 px-4">
-                <span className="text-[10px] font-black text-gray-450 uppercase tracking-widest">Active Question Types</span>
-                <span className="bg-teal-100 text-teal-700 text-[9px] font-black px-2.5 py-1 rounded-md uppercase tracking-wider border border-teal-200">
-                  {totalCount} types
-                </span>
+                <div className="flex items-center gap-6">
+                  <span className="w-12 text-[10px] font-black text-gray-450 uppercase tracking-widest">S.No</span>
+                  <span className="text-[10px] font-black text-gray-450 uppercase tracking-widest">Active Question Types</span>
+                </div>
               </div>
               <div className="divide-y divide-gray-100">
-                {questionTypes.map((qt) => (
+                {questionTypes.map((qt, idx) => (
                   <div
                     key={qt.questionTypeId}
-                    className="flex justify-between items-center py-2.5 hover:bg-gray-50/50 transition-colors group md:px-6 px-4"
+                    className="flex justify-between items-center py-3 hover:bg-gray-50/50 transition-colors group md:px-6 px-4"
                   >
-                    <div className="flex items-center gap-3">
-                      <span className="w-9 h-9 rounded-xl bg-teal-50 border border-teal-100 text-teal-700 font-extrabold text-xs flex items-center justify-center shadow-sm">
-                        <Layers size={16} />
+                    <div className="flex items-center gap-6">
+                      <span className="w-12 text-xs font-bold text-gray-500 tabular-nums">
+                        {(page - 1) * pageSize + idx + 1}
                       </span>
                       <span className="font-extrabold text-gray-900">{qt.questionTypeName}</span>
                     </div>
