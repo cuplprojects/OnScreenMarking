@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { decryptId, encryptId } from '../utils/encryption';
+import { setContextId, useContextId } from '../utils/urlContext';
 import apiCall from '../services/api';
 
 export default function ProjectConfigHeader({ completePercentage = 0, title, titleIcon, titleBadge, subtitle, initialProjectName }) {
@@ -22,11 +23,12 @@ export default function ProjectConfigHeader({ completePercentage = 0, title, tit
   const { userType, universityId: userUniversityId } = useAuth();
 
   const encryptedProjectId = searchParams.get('projectId');
-  const projectId = encryptedProjectId ? decryptId(encryptedProjectId) : null;
+  const projectId = useContextId('projectId');
 
   const [projectName, setProjectName] = useState(initialProjectName || 'Project Management');
   const [loading, setLoading] = useState(false);
-  const [currentUniversityId, setCurrentUniversityId] = useState(userType === 'coordinator' ? userUniversityId : searchParams.get('universityId'));
+  const storedUniversityId = useContextId('universityId');
+  const [currentUniversityId, setCurrentUniversityId] = useState(userType === 'coordinator' ? userUniversityId : storedUniversityId);
 
   // Dropdown state
   const [dropdownOpen, setDropdownOpen] = useState(false);
@@ -165,19 +167,12 @@ export default function ProjectConfigHeader({ completePercentage = 0, title, tit
 
   const handleProjectSelect = (p) => {
     setDropdownOpen(false);
-    sessionStorage.setItem('selectedProjectId', p.projectId);
     sessionStorage.setItem(`projectName_${p.projectId}`, p.projectName);
+    setContextId('projectId', p.projectId);
     
-    // Maintain current page context if possible
-    let basePath = location.pathname;
-    
-    // Add missing params (universityId) if available
-    let qs = `?projectId=${encryptId(p.projectId)}`;
-    if (currentUniversityId && userType === 'admin') {
-      qs += `&universityId=${currentUniversityId}`;
-    }
-    qs += `&tab=${currentTab}`;
-    
+    // Keep URLs clean without exposing projectId/universityId in query params
+    const basePath = location.pathname;
+    const qs = currentTab && currentTab !== 'project-dashboard' ? `?tab=${currentTab}` : '';
     navigate(basePath + qs);
   };
 
@@ -315,10 +310,8 @@ export default function ProjectConfigHeader({ completePercentage = 0, title, tit
           {tabs.map((tab) => {
             const isActive = isCurrentTab(tab.id);
             const handleTabClick = () => {
-              const newParams = new URLSearchParams(searchParams);
-              newParams.set('tab', tab.id);
               const basePath = userType === 'admin' ? '/admin/project-dashboard' : '/project-dashboard';
-              navigate(`${basePath}?${newParams.toString()}`);
+              navigate(tab.id === 'project-dashboard' ? basePath : `${basePath}?tab=${tab.id}`);
             };
 
             return (

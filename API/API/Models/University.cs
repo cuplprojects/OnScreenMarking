@@ -14,6 +14,7 @@ namespace API.Models
         public string UniversityName { get; set; }
         public bool IsActive { get; set; } = true;
         public bool IsFaceDetectionEnabled { get; set; } = false;
+        public bool PaperCodeCatch { get; set; } = false;
         public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
         public DateTime UpdatedAt { get; set; } = DateTime.UtcNow;
         

@@ -6,6 +6,7 @@ import {
 } from "lucide-react";
 import * as XLSX from "xlsx";
 import { useAuth } from "../context/AuthContext";
+import { setContextId, useContextId } from "../utils/urlContext";
 import { useBreadcrumb } from "../context/BreadcrumbContext";
 import { decryptId, encryptId } from "../utils/encryption";
 import apiCall from "../services/api";
@@ -171,13 +172,11 @@ const detectCatchHint = (filename) => {
 
 export default function PapersManagement({ isTab = false }) {
   const [searchParams, setSearchParams] = useSearchParams();
-  const encryptedProjectId = searchParams.get("projectId");
-  const projectId = encryptedProjectId ? decryptId(encryptedProjectId) : null;
-  const rawSubjectId = searchParams.get("subjectId");
-  const subjectId = rawSubjectId ? decryptId(rawSubjectId) : null;
-  const rawPaperId = searchParams.get("paperId");
-  const paperIdFromUrl = rawPaperId ? decryptId(rawPaperId) : null;
-  const universityId = searchParams.get("universityId");
+  const projectId = useContextId("projectId");
+  const subjectId = useContextId("subjectId");
+  const paperIdFromUrl = useContextId("paperId");
+  const universityId = useContextId("universityId");
+  const editPaperIdFromCtx = useContextId("editPaperId");
   const statusFilterFromUrl = searchParams.get("statusFilter");
   const { userType, universityId: userUniversityId, hasPermission } = useAuth();
   const { setBreadcrumb } = useBreadcrumb();
@@ -195,6 +194,18 @@ export default function PapersManagement({ isTab = false }) {
 
   const [subjects, setSubjects] = useState([]);
   const [projects, setProjects] = useState([]);
+  const [paperCodeCatch, setPaperCodeCatch] = useState(false);
+
+  useEffect(() => {
+    if (!activeUniversityId) return;
+    let cancelled = false;
+    apiCall(`/Universities/${activeUniversityId}`)
+      .then((res) => {
+        if (!cancelled) setPaperCodeCatch(Boolean(res?.paperCodeCatch));
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [activeUniversityId]);
   const [selectedSubjects, setSelectedSubjects] = useState([]);
   const [subjectFilter, setSubjectFilter] = useState("");
 
@@ -895,7 +906,11 @@ export default function PapersManagement({ isTab = false }) {
     if (isProjectInactive) {
       return message.warning("This project is inactive. Modifying or adding papers is not permitted.");
     }
-    if (!formData.catchNo || !formData.catchNo.trim()) {
+    if (paperCodeCatch) {
+      if (!formData.paperCode || !formData.paperCode.trim()) {
+        return message.error("Paper Code is required");
+      }
+    } else if (!formData.catchNo || !formData.catchNo.trim()) {
       return message.error("Catch Number is required");
     }
     if (selectedSubjects.length === 0) return message.error("Please select at least one subject");
@@ -1524,14 +1539,14 @@ export default function PapersManagement({ isTab = false }) {
       nextParams.delete("editPaperId");
       setSearchParams(nextParams, { replace: true });
     }
+    setContextId("editPaperId", null);
   };
 
   const autoOpenedPaperIdRef = useRef(null);
 
   useEffect(() => {
     const rawEditPaperId = searchParams.get("editPaperId");
-    if (!rawEditPaperId) return;
-    const targetEditPaperId = decryptId(rawEditPaperId);
+    const targetEditPaperId = rawEditPaperId ? decryptId(rawEditPaperId) : editPaperIdFromCtx;
     if (!targetEditPaperId) return;
 
     if (autoOpenedPaperIdRef.current === String(targetEditPaperId)) return;
@@ -1540,10 +1555,13 @@ export default function PapersManagement({ isTab = false }) {
     const matchedPaper = papers.find(p => String(p.paperId) === String(targetEditPaperId));
     handleEdit(matchedPaper || { paperId: parseInt(targetEditPaperId, 10) });
 
-    const nextParams = new URLSearchParams(searchParams);
-    nextParams.delete("editPaperId");
-    setSearchParams(nextParams, { replace: true });
-  }, [searchParams, papers]);
+    setContextId("editPaperId", null);
+    if (rawEditPaperId) {
+      const nextParams = new URLSearchParams(searchParams);
+      nextParams.delete("editPaperId");
+      setSearchParams(nextParams, { replace: true });
+    }
+  }, [searchParams, editPaperIdFromCtx, papers]);
 
   // -------------------------------------------------------------
   // Examiner Allocation
@@ -2658,14 +2676,17 @@ export default function PapersManagement({ isTab = false }) {
   };
 
   return (
-    <div className="min-h-screen bg-gray-50/50 pb-12 w-full">
-      {!isTab && (
-        <div className="bg-white border-b border-gray-200 px-6 lg:px-10 pb-0 pt-6 shadow-sm sticky top-0 z-40">
-          <ProjectConfigHeader />
-        </div>
-      )}
-
-      <div className={!isTab ? "px-6 lg:px-10 py-6 space-y-4" : ""}>
+    <div className={!isTab ? "min-h-[calc(100vh-64px)] bg-transparent w-full max-w-none px-4 py-2 lg:px-6 lg:py-2.5" : "w-full"}>
+      <div className={!isTab ? "w-full space-y-2.5" : ""}>
+        {!isTab && (
+          <div className="bg-white rounded-xl border border-gray-100 px-4 py-2 shadow-sm relative z-40">
+            <ProjectConfigHeader
+              initialProjectName={currentProject?.projectName}
+              title="Papers & Sections Management"
+              titleIcon={<FileText size={18} />}
+            />
+          </div>
+        )}
         {(!projectId && !isTab) ? (
           <div className="bg-white rounded-xl border border-gray-100 shadow-sm p-16 text-center">
             <FileText size={48} className="mx-auto text-gray-200 mb-4" />
@@ -5633,7 +5654,7 @@ export default function PapersManagement({ isTab = false }) {
                             ) : (
                               <>
                                 {/* Row 1: Code, Name, Catch No (Shown in Preview or Add Paper mode) */}
-                                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
+                                <div className={`grid grid-cols-1 ${paperCodeCatch ? 'sm:grid-cols-2' : 'sm:grid-cols-3'} gap-3.5`}>
                                   <div>
                                     <label className="block text-[11px] font-extrabold uppercase tracking-wider text-gray-600 mb-1">
                                       Paper Code <span className="text-red-500">*</span>
@@ -5641,7 +5662,11 @@ export default function PapersManagement({ isTab = false }) {
                                     <input
                                       type="text"
                                       value={formData.paperCode}
-                                      onChange={(e) => setFormData({ ...formData, paperCode: e.target.value })}
+                                      onChange={(e) => setFormData({
+                                        ...formData,
+                                        paperCode: e.target.value,
+                                        ...(paperCodeCatch ? { catchNo: e.target.value } : {})
+                                      })}
                                       disabled={Boolean(editingId)}
                                       className={`w-full text-xs px-3 py-2 rounded-lg transition-all outline-none font-medium border ${editingId
                                         ? 'bg-gray-100 text-gray-500 border-gray-200 cursor-not-allowed select-none'
@@ -5670,6 +5695,7 @@ export default function PapersManagement({ isTab = false }) {
                                       required
                                     />
                                   </div>
+                                  {!paperCodeCatch && (
                                   <div>
                                     <label className="block text-[11px] font-extrabold uppercase tracking-wider text-gray-600 mb-1">
                                       Catch Number <span className="text-red-500">*</span>
@@ -5688,6 +5714,7 @@ export default function PapersManagement({ isTab = false }) {
                                       required
                                     />
                                   </div>
+                                  )}
                                 </div>
 
                                 {/* Row 2: Subjects, Paper Number, Max Marks, Total Questions in ONE Row */}
@@ -6251,14 +6278,13 @@ export default function PapersManagement({ isTab = false }) {
                                       onClick={() => {
                                         const currentPaperId = editingId;
                                         const subjId = editingPaper?.subjectId || selectedSubjects[0] || 0;
-                                        const targetPapersPath = userType === 'admin' ? '/admin/papers' : '/papers';
-                                        
-                                        // Update history so browser back button returns with edit drawer open
-                                        navigate(`${targetPapersPath}?projectId=${encryptedProjectId}&editPaperId=${encryptId(currentPaperId)}`, { replace: true });
+                                        setContextId('projectId', projectId);
+                                        setContextId('subjectId', subjId);
+                                        setContextId('paperId', currentPaperId);
 
-                                        // Navigate to Section Configuration in the same view
+                                        // Navigate to Section Configuration without exposing IDs in URL
                                         const configPath = userType === 'admin' ? '/admin/section-config' : '/section-config';
-                                        navigate(`${configPath}?projectId=${encryptedProjectId}&subjectId=${encryptId(subjId)}&paperId=${encryptId(currentPaperId)}&from=papers`);
+                                        navigate(`${configPath}?from=papers`);
                                       }}
                                       className="px-2.5 py-1 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200/80 rounded-lg text-xs font-bold transition-colors flex items-center gap-1.5 shadow-2xs cursor-pointer"
                                       title="Open detailed manual section configuration"

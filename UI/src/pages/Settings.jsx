@@ -15,14 +15,16 @@ import {
   Info
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { useContextId } from '../utils/urlContext';
 import universitySettingService from '../services/universitySettingService';
+import apiCall from '../services/api';
 import message from '../services/messageService';
 
 export default function Settings() {
   const [searchParams] = useSearchParams();
   const { userType, universityId: userUniversityId, user } = useAuth();
 
-  const universityIdFromUrl = searchParams.get('universityId');
+  const universityIdFromUrl = useContextId('universityId');
   const activeUniversityId = userType === 'coordinator' ? userUniversityId : (universityIdFromUrl || userUniversityId);
 
   // Assignment Configuration State (Strictly 2 options: Daily Allocation or Equal Distribution)
@@ -64,12 +66,18 @@ export default function Settings() {
 
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [paperCodeCatch, setPaperCodeCatch] = useState(false);
 
   // Fetch Assignment Configuration via GET endpoint
   const fetchAssignmentConfiguration = useCallback(async () => {
     try {
       setLoading(true);
       const targetUniId = activeUniversityId ? parseInt(activeUniversityId, 10) : null;
+      if (targetUniId) {
+        apiCall(`/Universities/${targetUniId}`)
+          .then((u) => setPaperCodeCatch(Boolean(u?.paperCodeCatch)))
+          .catch(() => {});
+      }
       const res = await universitySettingService.getAssignmentConfig(targetUniId);
       
       const data = res?.data || res;
@@ -137,6 +145,13 @@ export default function Settings() {
       };
 
       const res = await universitySettingService.saveAssignmentConfig(payload);
+
+      if (targetUniId) {
+        await apiCall(`/Universities/${targetUniId}/paper-code-catch`, {
+          method: 'PUT',
+          body: JSON.stringify({ paperCodeCatch })
+        });
+      }
 
       // 2. Persist local preferences in localStorage
       localStorage.setItem('osm_portal_preferences', JSON.stringify(preferences));
@@ -385,6 +400,38 @@ export default function Settings() {
                 {assignmentConfig.type === 'Daily Allocation'
                   ? ` Grouped subject-wise up to ${assignmentConfig.dailyLimit} copies/day (${assignmentConfig.timePerCopy} mins/copy). Inactive copies recall after ${assignmentConfig.reassignmentHours} hrs.`
                   : ` Partitioned equally across eligible examiners (${assignmentConfig.timePerCopy} mins/copy) with deadline of ${assignmentConfig.completionDate ? new Date(assignmentConfig.completionDate).toLocaleDateString() : 'selected date'}.`}
+              </div>
+            </div>
+          </div>
+
+          {/* Paper Code = Catch No Configuration Card */}
+          <div className="bg-white rounded-2xl border border-gray-100 shadow-sm p-5">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div>
+                <h2 className="text-sm font-black text-gray-900 tracking-tight">Paper Code = Catch No</h2>
+                <p className="text-xs text-gray-500 mt-0.5">
+                  When enabled, Catch No is automatically set to the Paper Code whenever papers are created or updated for this university.
+                </p>
+              </div>
+              <div className="flex items-center gap-4 bg-gray-50 border border-gray-200 px-4 py-2 rounded-xl shrink-0">
+                <label className="flex items-center gap-2 text-xs font-bold text-gray-700 cursor-pointer select-none">
+                  <input
+                    type="radio"
+                    checked={paperCodeCatch === true}
+                    onChange={() => setPaperCodeCatch(true)}
+                    className="w-3.5 h-3.5 text-teal-700 focus:ring-teal-500 accent-teal-600"
+                  />
+                  <span>On</span>
+                </label>
+                <label className="flex items-center gap-2 text-xs font-bold text-gray-700 cursor-pointer select-none">
+                  <input
+                    type="radio"
+                    checked={paperCodeCatch === false}
+                    onChange={() => setPaperCodeCatch(false)}
+                    className="w-3.5 h-3.5 text-teal-700 focus:ring-teal-500 accent-teal-600"
+                  />
+                  <span>Off</span>
+                </label>
               </div>
             </div>
           </div>

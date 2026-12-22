@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import apiCall from '../services/api';
 import { useAuth } from '../context/AuthContext';
+import { setContextId } from '../utils/urlContext';
 
 export default function UniversityDashboard() {
   const { hasPermission } = useAuth();
@@ -59,7 +60,7 @@ export default function UniversityDashboard() {
       title: 'Departments',
       description: 'Manage academic departments',
       icon: <Building2 size={24} />,
-      path: `/admin/masters?universityId=${universityId}`,
+      path: '/admin/sessions',
       color: 'text-teal-500',
       bgColor: 'bg-teal-500/10',
       borderColor: 'border-teal-500/20',
@@ -70,7 +71,7 @@ export default function UniversityDashboard() {
       title: 'Subjects',
       description: 'Configure course subjects',
       icon: <BookOpen size={24} />,
-      path: `/admin/subjects?universityId=${universityId}`,
+      path: '/admin/subjects',
       color: 'text-green-400',
       bgColor: 'bg-green-400/10',
       borderColor: 'border-green-500/20',
@@ -81,7 +82,7 @@ export default function UniversityDashboard() {
       title: 'Sessions',
       description: 'Manage exam sessions',
       icon: <Calendar size={24} />,
-      path: `/admin/sessions?universityId=${universityId}`,
+      path: '/admin/sessions',
       color: 'text-yellow-400',
       bgColor: 'bg-yellow-400/10',
       borderColor: 'border-yellow-500/20',
@@ -92,7 +93,7 @@ export default function UniversityDashboard() {
       title: 'Projects',
       description: 'Organize marking projects',
       icon: <ClipboardList size={24} />,
-      path: `/admin/projects?universityId=${universityId}`,
+      path: '/admin/projects',
       color: 'text-red-400',
       bgColor: 'bg-red-400/10',
       borderColor: 'border-red-500/20',
@@ -103,7 +104,7 @@ export default function UniversityDashboard() {
       title: 'Papers',
       description: 'Configure exam papers',
       icon: <FileText size={24} />,
-      path: `/admin/papers?universityId=${universityId}`,
+      path: '/admin/papers',
       color: 'text-teal-500',
       bgColor: 'bg-teal-500/10',
       borderColor: 'border-teal-500/20',
@@ -114,7 +115,7 @@ export default function UniversityDashboard() {
       title: 'Users',
       description: 'Manage university staff',
       icon: <Users size={24} />,
-      path: `/admin/users?universityId=${universityId}`,
+      path: '/admin/users',
       color: 'text-orange-400',
       bgColor: 'bg-orange-400/10',
       borderColor: 'border-orange-500/20',
@@ -186,6 +187,7 @@ export default function UniversityDashboard() {
             <Link
               key={module.id}
               to={module.path}
+              onClick={() => setContextId('universityId', universityId)}
               className="group relative bg-white hover:bg-gray-50 p-10 rounded-[3.5rem] border border-gray-200 hover:border-teal-500/30 transition-all duration-500 shadow-xl flex flex-col justify-between min-h-[340px] overflow-hidden"
             >
               <div className="absolute -right-8 -bottom-8 w-32 h-32 bg-teal-600/5 rounded-full blur-3xl group-hover:scale-150 transition-transform duration-700"></div>

@@ -23,6 +23,7 @@ import {
   ChevronDown
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { useContextId } from '../utils/urlContext';
 import apiCall from '../services/api';
 import allocationService from '../services/allocationService';
 import sectionService from '../services/sectionService';
@@ -31,6 +32,7 @@ import message from '../services/messageService';
 import universitySettingService from '../services/universitySettingService';
 import { decryptId } from '../utils/encryption';
 import ProjectConfigHeader from '../components/ProjectConfigHeader';
+import ScriptDeallocation from './ScriptDeallocation';
 import TablePagination from '../components/TablePagination';
 import ColumnFilter from '../components/ColumnFilter';
 import { useTable } from '../services/tableService';
@@ -57,12 +59,9 @@ const getStrategyFromAssignmentType = (typeStr) => {
 };
 
 export default function ScriptAllocation({ isTab = false }) {
-  const [searchParams] = useSearchParams();
-  const encryptedProjectId = searchParams.get('projectId');
-  const projectId = encryptedProjectId ? decryptId(encryptedProjectId) : null;
-  const rawPaperId = searchParams.get('paperId');
-  const paperIdFromUrl = rawPaperId ? decryptId(rawPaperId) : null;
-  const universityIdFromUrl = searchParams.get('universityId');
+  const projectId = useContextId('projectId');
+  const paperIdFromUrl = useContextId('paperId');
+  const universityIdFromUrl = useContextId('universityId');
   const { userType, universityId: userUniversityId, hasPermission } = useAuth();
   const activeUniversityId = userType === 'coordinator' ? userUniversityId : universityIdFromUrl;
 
@@ -199,6 +198,7 @@ export default function ScriptAllocation({ isTab = false }) {
   const [selectedAllocationIds, setSelectedAllocationIds] = useState([]);
   const [allExaminersList, setAllExaminersList] = useState([]);
   const [hoveredExaminersPopover, setHoveredExaminersPopover] = useState(null);
+  const [allocationTab, setAllocationTab] = useState('allocate');
   const paperExaminersCacheRef = useRef({});
 
   const getInitialsAvatar = (name = '') => {
@@ -885,6 +885,40 @@ export default function ScriptAllocation({ isTab = false }) {
                 </div>
               ) : (
                 <div className="bg-white rounded-2xl border border-gray-100 shadow-sm overflow-hidden flex flex-col animate-fade-in">
+                  {/* Tab Bar */}
+                  <div className="flex items-center border-b border-gray-100 bg-white px-2">
+                    <button
+                      type="button"
+                      onClick={() => setAllocationTab('allocate')}
+                      className={`flex items-center gap-2 px-5 py-3.5 text-xs font-extrabold tracking-wide border-b-2 transition-all whitespace-nowrap cursor-pointer ${
+                        allocationTab === 'allocate'
+                          ? 'border-teal-600 text-teal-700 bg-teal-50/40'
+                          : 'border-transparent text-gray-500 hover:text-gray-800 hover:bg-gray-50'
+                      }`}
+                    >
+                      <Zap size={14} className={allocationTab === 'allocate' ? 'text-teal-600' : 'text-gray-400'} />
+                      Allocate Scripts
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setAllocationTab('deallocate')}
+                      className={`flex items-center gap-2 px-5 py-3.5 text-xs font-extrabold tracking-wide border-b-2 transition-all whitespace-nowrap cursor-pointer ${
+                        allocationTab === 'deallocate'
+                          ? 'border-teal-600 text-teal-700 bg-teal-50/40'
+                          : 'border-transparent text-gray-500 hover:text-gray-800 hover:bg-gray-50'
+                      }`}
+                    >
+                      <Clock size={14} className={allocationTab === 'deallocate' ? 'text-teal-600' : 'text-gray-400'} />
+                      Deallocate & Overwrite
+                    </button>
+                  </div>
+
+                  {allocationTab === 'deallocate' ? (
+                    <div className="p-4">
+                      <ScriptDeallocation embedded={true} />
+                    </div>
+                  ) : (
+                    <>
                   <div className="p-3 border-b border-gray-100 bg-white flex flex-col xl:flex-row xl:items-center justify-between gap-4">
                     {/* Left: Heading */}
                     <h2 className="text-base font-black text-gray-900 flex items-center gap-2 whitespace-nowrap pl-1">
@@ -1054,6 +1088,8 @@ export default function ScriptAllocation({ isTab = false }) {
                     setPage={setPage}
                     setPageSize={setPageSize}
                   />
+                    </>
+                  )}
                 </div>
               )}
             </div>

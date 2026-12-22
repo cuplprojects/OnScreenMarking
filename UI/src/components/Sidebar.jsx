@@ -21,13 +21,8 @@ const Sidebar = () => {
     const dashboardPath = isAdmin ? '/admin/dashboard' : (isCoordinator ? '/coordinator/dashboard' : '/');
     items.push({ icon: <Home size={20} />, label: 'Dashboard', path: dashboardPath });
 
-    const papersPath = isAdmin 
-      ? (encryptedProjId ? `/admin/papers?projectId=${encryptedProjId}` : '/admin/papers')
-      : (encryptedProjId ? `/papers?projectId=${encryptedProjId}` : '/papers');
-
-    const allocationPath = isAdmin
-      ? (encryptedProjId ? `/admin/project-dashboard?projectId=${encryptedProjId}&tab=allocations` : '/admin/project-dashboard?tab=allocations')
-      : (encryptedProjId ? `/project-dashboard?projectId=${encryptedProjId}&tab=allocations` : '/project-dashboard?tab=allocations');
+    const papersPath = isAdmin ? '/admin/papers' : '/papers';
+    const allocationPath = isAdmin ? '/admin/project-dashboard?tab=allocations' : '/project-dashboard?tab=allocations';
 
     if (hasPermission("READ_UNIVERSITY")) {
       items.push({ icon: <School size={20} />, label: 'Universities', path: '/admin/universities' });

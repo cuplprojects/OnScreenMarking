@@ -158,7 +158,7 @@ namespace API.Controllers
                         IsActive = true,
                         PermissionsList = new List<string>
                         {
-                            "READ_UNIVERSITY", "READ_COLLEGE",
+                            "READ_COLLEGE",
                             "CREATE_DEPARTMENT", "READ_DEPARTMENT", "UPDATE_DEPARTMENT",
                             "CREATE_COURSE", "READ_COURSE", "UPDATE_COURSE",
                             "CREATE_SUBJECT", "READ_SUBJECT", "UPDATE_SUBJECT",

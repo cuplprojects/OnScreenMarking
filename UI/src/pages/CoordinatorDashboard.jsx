@@ -28,6 +28,7 @@ import {
   Plus
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { setContextId } from '../utils/urlContext';
 import apiCall from '../services/api';
 import { encryptId } from '../utils/encryption';
 
@@ -64,10 +65,8 @@ export default function CoordinatorDashboard() {
   const handleProjectSelect = (id) => {
     const stringId = id ? id.toString() : '';
     if (stringId) {
-      sessionStorage.setItem('selectedProjectId', stringId);
-      navigate(userType === 'admin' 
-        ? `/admin/project-dashboard?projectId=${encryptId(stringId)}` 
-        : `/project-dashboard?projectId=${encryptId(stringId)}`);
+      setContextId('projectId', stringId);
+      navigate(userType === 'admin' ? '/admin/project-dashboard' : '/project-dashboard');
     }
   };
 
@@ -333,10 +332,8 @@ export default function CoordinatorDashboard() {
                 onClick={() => {
                   const activeProjId = selectedProjectId || (activeProjects.length > 0 ? activeProjects[0].projectId.toString() : null);
                   if (activeProjId) {
-                    navigate(userType === 'admin'
-                      ? `/admin/project-dashboard?projectId=${encryptId(activeProjId)}`
-                      : `/project-dashboard?projectId=${encryptId(activeProjId)}`
-                    );
+                    setContextId('projectId', activeProjId);
+                    navigate(userType === 'admin' ? '/admin/project-dashboard' : '/project-dashboard');
                   }
                 }}
                 className="bg-gradient-to-br from-teal-700 to-teal-800 p-3.5 rounded-xl border border-teal-600 flex flex-col justify-center shadow-md hover:shadow-lg hover:border-teal-500 transition-all cursor-pointer group h-full relative overflow-hidden"
@@ -439,11 +436,11 @@ export default function CoordinatorDashboard() {
                         {hasPermission('CREATE_PAPER') && (
                           <Link 
                             to={userType === 'admin' 
-                              ? `/admin/project-dashboard?projectId=${encryptId(project.projectId.toString())}&tab=papers&add=true` 
-                              : `/project-dashboard?projectId=${encryptId(project.projectId.toString())}&tab=papers&add=true`}
+                              ? '/admin/project-dashboard?tab=papers&add=true' 
+                              : '/project-dashboard?tab=papers&add=true'}
                             onClick={(e) => {
                               e.stopPropagation();
-                              sessionStorage.setItem('selectedProjectId', project.projectId.toString());
+                              setContextId('projectId', project.projectId.toString());
                             }}
                             className="flex-1 flex items-center justify-center gap-1.5 px-3 py-2 bg-gray-50 hover:bg-emerald-50 text-gray-600 hover:text-emerald-700 rounded-xl text-[10px] font-bold uppercase tracking-wider border border-gray-200 transition-colors"
                           >
@@ -453,12 +450,10 @@ export default function CoordinatorDashboard() {
                         )}
                         {hasPermission('CREATE_ALLOCATION') && (
                           <Link 
-                            to={userType === 'admin' 
-                              ? `/admin/allocate-scripts?projectId=${encryptId(project.projectId.toString())}` 
-                              : `/allocate-scripts?projectId=${encryptId(project.projectId.toString())}`}
+                            to={userType === 'admin' ? '/admin/allocate-scripts' : '/allocate-scripts'}
                             onClick={(e) => {
                               e.stopPropagation();
-                              sessionStorage.setItem('selectedProjectId', project.projectId.toString());
+                              setContextId('projectId', project.projectId.toString());
                             }}
                             className="flex-1 flex items-center justify-center gap-1.5 px-3 py-2 bg-gray-50 hover:bg-teal-50 text-gray-600 hover:text-teal-700 rounded-xl text-[10px] font-bold uppercase tracking-wider border border-gray-200 transition-colors"
                           >
