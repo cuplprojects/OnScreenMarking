@@ -19,6 +19,7 @@ import {
   X
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { useContextId } from '../utils/urlContext';
 import paperService from '../services/paperService';
 import message from '../services/messageService';
 import { encryptId } from '../utils/encryption';
@@ -28,7 +29,7 @@ export default function SubjectPaperRequests() {
   const [searchParams] = useSearchParams();
   const { userType, universityId: userUniversityId, user, hasPermission } = useAuth();
 
-  const universityIdFromUrl = searchParams.get('universityId');
+  const universityIdFromUrl = useContextId('universityId');
   const activeUniversityId = userType === 'coordinator' ? userUniversityId : universityIdFromUrl;
 
   const [requests, setRequests] = useState([]);

@@ -16,15 +16,8 @@ const TabBar = () => {
   const selectedProjectId = sessionStorage.getItem('selectedProjectId');
   const encryptedProjId = selectedProjectId ? encryptId(selectedProjectId) : '';
 
-  const papersPath =
-    userType === 'admin'
-      ? encryptedProjId ? `/admin/papers?projectId=${encryptedProjId}` : '/admin/papers'
-      : encryptedProjId ? `/papers?projectId=${encryptedProjId}` : '/papers';
-
-  const allocationPath =
-    userType === 'admin'
-      ? encryptedProjId ? `/admin/project-dashboard?projectId=${encryptedProjId}&tab=allocations` : '/admin/project-dashboard?tab=allocations'
-      : encryptedProjId ? `/project-dashboard?projectId=${encryptedProjId}&tab=allocations` : '/project-dashboard?tab=allocations';
+  const papersPath = userType === 'admin' ? '/admin/papers' : '/papers';
+  const allocationPath = userType === 'admin' ? '/admin/project-dashboard?tab=allocations' : '/project-dashboard?tab=allocations';
 
   const getLinks = () => {
     const links = [];

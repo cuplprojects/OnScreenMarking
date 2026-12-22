@@ -952,6 +952,16 @@ namespace API.Controllers
                     });
                 }
 
+                // If university has PaperCodeCatch enabled, CatchNo always matches PaperCode
+                var uniPaperCodeCatch = await _context.Universities
+                    .Where(u => u.UniversityId == paper.UniversityId)
+                    .Select(u => u.PaperCodeCatch)
+                    .FirstOrDefaultAsync();
+                if (uniPaperCodeCatch)
+                {
+                    paperDto.CatchNo = paper.PaperCode ?? "";
+                }
+
                 // Create ProjectPaper mapping if ProjectId is provided
                 if (paperDto.ProjectId.HasValue && paperDto.ProjectId.Value > 0)
                 {
@@ -1382,6 +1392,16 @@ namespace API.Controllers
                     paper.UniversityId = paperDto.UniversityId.Value;
                 }
                 paper.UpdatedAt = DateTime.UtcNow;
+
+                // If university has PaperCodeCatch enabled, CatchNo always matches PaperCode
+                var uniPaperCodeCatch = await _context.Universities
+                    .Where(u => u.UniversityId == paper.UniversityId)
+                    .Select(u => u.PaperCodeCatch)
+                    .FirstOrDefaultAsync();
+                if (uniPaperCodeCatch)
+                {
+                    paperDto.CatchNo = paper.PaperCode ?? "";
+                }
 
                 // Update ProjectPaper details if projectId is provided
                 (int ppId, int? batchId)? updatedPpBatchToSync = null;

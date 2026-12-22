@@ -24,6 +24,7 @@ import {
   Edit2
 } from "lucide-react";
 import { useAuth } from "../context/AuthContext";
+import { setContextId, useContextId } from "../utils/urlContext";
 import userService from "../services/userService";
 import universityService from "../services/universityService";
 import subjectService from "../services/subjectService";
@@ -41,7 +42,7 @@ import message from '../services/messageService';
 export default function UsersManagement() {
   const [searchParams] = useSearchParams();
   const { userType, universityId: userUniversityId, hasPermission } = useAuth();
-  const universityIdFromUrl = searchParams.get("universityId");
+  const universityIdFromUrl = useContextId("universityId");
   const activeUniversityId = userType === "coordinator" ? userUniversityId : universityIdFromUrl;
 
   const tabFromUrl = searchParams.get("tab");
@@ -426,7 +427,7 @@ export default function UsersManagement() {
                     {users.map((user) => (
                       <tr key={user.id} className="hover:bg-gray-50/50 transition-colors">
                         <td className="py-2.5 md:px-6 px-4">
-                          <Link to={`/profile?userId=${encryptId(user.id)}`} title="View Detailed Profile">
+                          <Link to="/profile" onClick={() => setContextId("userId", user.id)} title="View Detailed Profile">
                             {user.profileImage ? (
                               <div className="relative group w-8 h-8 rounded-xl overflow-hidden border border-gray-250/70 shadow-sm shrink-0">
                                 <img src={user.profileImage} alt={user.name} className="w-full h-full object-cover transition group-hover:scale-105" />

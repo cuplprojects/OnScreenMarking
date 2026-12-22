@@ -23,6 +23,7 @@ import {
   Loader,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { setContextId } from '../utils/urlContext';
 import apiCall from '../services/api';
 import message from '../services/messageService';
 import { useTable } from '../services/tableService';
@@ -111,7 +112,8 @@ const Home = () => {
   const navigate = useNavigate();
 
   const handleStartMarking = (script) => {
-    navigate(`/marking/${encryptId(script.id)}`, {
+    setContextId('scriptId', script.id);
+    navigate('/marking', {
       state: {
         scriptId: script.id,
         paperId: script.paperId || script.PaperId,

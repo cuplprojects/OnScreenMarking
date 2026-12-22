@@ -1,9 +1,11 @@
 import React, { useState, useCallback, useEffect, useRef } from 'react';
 import { useSearchParams, Link } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
+import { useContextId } from '../utils/urlContext';
 import { useConfigHeader } from '../context/ConfigHeaderContext';
 import { UniversityConfigTabBar } from '../components/UniversityConfigHeader';
 import paperService from '../services/paperService';
+import apiCall from '../services/api';
 import subjectService from '../services/subjectService';
 import sectionService from '../services/sectionService';
 import { useTable } from '../services/tableService';
@@ -269,7 +271,7 @@ function ManagePaperSectionsModal({ isOpen, onClose, paper, masterSections = [],
 }
 
 // Modal for adding a master paper
-function MasterPaperModal({ isOpen, onClose, onSubmit, initialData = null, subjects = [], masterSections = [] }) {
+function MasterPaperModal({ isOpen, onClose, onSubmit, initialData = null, subjects = [], masterSections = [], paperCodeCatch = false }) {
   const [formData, setFormData] = useState({
     paperCode: '',
     paperName: '',
@@ -364,7 +366,12 @@ function MasterPaperModal({ isOpen, onClose, onSubmit, initialData = null, subje
 
   const handleSubmit = (e) => {
     e.preventDefault();
-    if (!formData.catchNo || !formData.catchNo.trim()) {
+    if (paperCodeCatch) {
+      if (!formData.paperCode || !formData.paperCode.trim()) {
+        message.error("Paper Code is required.");
+        return;
+      }
+    } else if (!formData.catchNo || !formData.catchNo.trim()) {
       message.error("Catch number is required");
       return;
     }
@@ -479,18 +486,23 @@ function MasterPaperModal({ isOpen, onClose, onSubmit, initialData = null, subje
 
         {/* Modal Form */}
         <form id="master-paper-form" onSubmit={handleSubmit} className="flex-1 overflow-y-auto space-y-5 p-4 md:p-6">
-          <div className="grid gap-3 sm:grid-cols-2 grid-cols-1 lg:grid-cols-3">
+          <div className={`grid gap-3 sm:grid-cols-2 grid-cols-1 ${paperCodeCatch ? 'lg:grid-cols-2' : 'lg:grid-cols-3'}`}>
             <div>
               <label className="block text-[10px] font-black uppercase text-gray-500 tracking-wider mb-1.5">Paper Code *</label>
               <input
                 type="text"
                 required
                 value={formData.paperCode}
-                onChange={e => setFormData({ ...formData, paperCode: e.target.value })}
+                onChange={e => setFormData({
+                  ...formData,
+                  paperCode: e.target.value,
+                  ...(paperCodeCatch ? { catchNo: e.target.value } : {})
+                })}
                 className="w-full bg-gray-50/50 border border-gray-200 text-gray-900 px-3 py-2 rounded-xl text-xs focus:outline-none focus:border-teal-600 font-medium transition"
                 placeholder="e.g. MATH-101"
               />
             </div>
+            {!paperCodeCatch && (
             <div>
               <label className="block text-[10px] font-black uppercase text-gray-500 tracking-wider mb-1.5">
                 Catch No. <span className="text-red-500">*</span>
@@ -504,6 +516,7 @@ function MasterPaperModal({ isOpen, onClose, onSubmit, initialData = null, subje
                 placeholder="e.g. C-101"
               />
             </div>
+            )}
             <div>
               <label className="block text-[10px] font-black uppercase text-gray-500 tracking-wider mb-1.5">Paper Name *</label>
               <input
@@ -805,10 +818,21 @@ function MasterPaperModal({ isOpen, onClose, onSubmit, initialData = null, subje
 }
 
 export default function MasterPapersManagement() {
-  const [searchParams] = useSearchParams();
   const { userType, universityId: userUniversityId, hasPermission } = useAuth();
-  const universityIdFromUrl = searchParams.get('universityId');
+  const universityIdFromUrl = useContextId('universityId');
   const activeUniversityId = userType === 'coordinator' ? userUniversityId : universityIdFromUrl;
+  const [paperCodeCatch, setPaperCodeCatch] = useState(false);
+
+  useEffect(() => {
+    if (!activeUniversityId) return;
+    let cancelled = false;
+    apiCall(`/Universities/${activeUniversityId}`)
+      .then((res) => {
+        if (!cancelled) setPaperCodeCatch(Boolean(res?.paperCodeCatch));
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [activeUniversityId]);
   const { setBreadcrumb } = useBreadcrumb();
   const { setConfigHeader } = useConfigHeader();
   const ColumnFilter = React.lazy(() => import('../components/ColumnFilter'));
@@ -1177,6 +1201,7 @@ export default function MasterPapersManagement() {
               initialData={editingData}
               subjects={subjects}
               masterSections={masterSections}
+              paperCodeCatch={paperCodeCatch}
             />
           </div>
         )}

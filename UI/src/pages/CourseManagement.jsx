@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
+import { useContextId } from '../utils/urlContext';
 import { useConfigHeader } from '../context/ConfigHeaderContext';
 import { UniversityConfigTabBar } from '../components/UniversityConfigHeader';
 import courseService from '../services/courseService';
@@ -26,8 +27,7 @@ import {
 import message from '../services/messageService';
 
 export default function CourseManagement() {
-  const [searchParams] = useSearchParams();
-  const universityId = searchParams.get('universityId');
+  const universityId = useContextId('universityId');
   const { userType, universityId: userUniversityId, hasPermission } = useAuth();
   const activeUniversityId = userType === 'coordinator' ? userUniversityId : universityId;
 

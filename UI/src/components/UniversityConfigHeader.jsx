@@ -8,6 +8,7 @@ import { useAuth } from '../context/AuthContext';
 import { useConfigHeader } from '../context/ConfigHeaderContext';
 import apiCall from '../services/api';
 import universityService from '../services/universityService';
+import { setContextId, useContextId } from '../utils/urlContext';
 
 /** Map pathname → section id */
 export const SECTION_MAP = {
@@ -25,6 +26,8 @@ export const SECTION_MAP = {
   '/papers':            'master-papers',
   '/admin/section-masters': 'section-masters',
   '/section-masters':       'section-masters',
+  '/admin/question-types':  'question-types',
+  '/question-types':        'question-types',
   '/admin/projects': 'projects',
   '/projects': 'projects',
 };
@@ -33,6 +36,7 @@ export const SECTIONS = [
   { id: 'sessions',        label: 'Sessions',        icon: Calendar },
   { id: 'projects',        label: 'Projects',        icon: ClipboardList },
   { id: 'subjects',        label: 'Subjects',        icon: BookOpen },
+  { id: 'question-types',  label: 'Question Types',  icon: Layers },
   { id: 'section-masters', label: 'Sections',        icon: Layers },
   { id: 'master-papers',   label: 'Papers',          icon: FileText },
   { id: 'courses',         label: 'Courses',         icon: GraduationCap },
@@ -49,11 +53,12 @@ export default function UniversityConfigHeader() {
   const { userType, universityId: userUniversityId } = useAuth();
   const { headerExtras } = useConfigHeader();
 
-  // Coordinators have a fixed university; admins use the URL param
+  // Coordinators have a fixed university; admins use context/sessionStorage
+  const storedUniversityId = useContextId('universityId');
   const urlUniversityId =
     userType === 'coordinator'
       ? String(userUniversityId)
-      : searchParams.get('universityId') || '';
+      : storedUniversityId || '';
 
   // ── University dropdown state ──────────────────────────────────────────
   const [universities, setUniversities]   = useState([]);
@@ -182,7 +187,8 @@ export default function UniversityConfigHeader() {
     setSearchQuery('');
     setSkip(0);
     
-    navigate(`${location.pathname}?universityId=${newId}`, { replace: true });
+    setContextId('universityId', newId);
+    navigate(location.pathname, { replace: true });
   };
 
   const currentUni = activeUni || universities.find(u => String(u.universityId) === selectedId);
@@ -220,6 +226,10 @@ export default function UniversityConfigHeader() {
       case 'section-masters':
         if (count === undefined || count === null) count = uniStats?.sectionMasters ?? 0;
         unit = 'Sections';
+        break;
+      case 'question-types':
+        if (count === undefined || count === null) count = 0;
+        unit = 'Types';
         break;
       default:
         if (count === undefined || count === null) count = uniStats?.departments ?? currentUni?.departments?.length ?? 0;
@@ -372,8 +382,7 @@ export function UniversityConfigTabBar() {
       userType === 'admin'
         ? `/admin/${section.id}`
         : `/${section.id}`;
-    const url = selectedId ? `${basePath}?universityId=${selectedId}` : basePath;
-    navigate(url);
+    navigate(basePath);
   };
 
   const allowedSections = SECTIONS.filter(s => {
@@ -385,6 +394,7 @@ export function UniversityConfigTabBar() {
       case 'master-papers': return hasPermission('READ_PAPER');
       case 'sessions': return hasPermission('READ_SESSION') || hasPermission('READ_PROJECT');
       case 'section-masters': return hasPermission('MANAGE_SECTIONS');
+      case 'question-types': return hasPermission('MANAGE_QUESTIONS');
       case 'projects': return hasPermission('READ_PROJECT');
       default: return true;
     }

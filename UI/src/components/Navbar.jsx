@@ -5,6 +5,7 @@ import { useAuth } from '../context/AuthContext';
 import { useBreadcrumb } from '../context/BreadcrumbContext';
 import userService from '../services/userService';
 import NavDrawer from './NavDrawer';
+import { setContextId } from '../utils/urlContext';
 
 const Navbar = () => {
   const navigate = useNavigate();
@@ -129,7 +130,7 @@ const Navbar = () => {
           </Link>
 
           {/* ── Breadcrumb next to Brand ── */}
-          {breadcrumbs && breadcrumbs.length > 1 && (
+          {breadcrumbs && breadcrumbs.length > 0 && (
             <div className="hidden md:flex items-center gap-3 ml-2">
               <div className="w-px h-5 bg-gray-200" />
               <nav aria-label="Breadcrumb" className="flex items-center gap-0">
@@ -321,7 +322,10 @@ const Navbar = () => {
               <div className="absolute right-0 mt-2 w-48 bg-white rounded-xl shadow-xl border border-gray-100 py-2 z-[70] animate-in fade-in slide-in-from-top-2 duration-200">
                 <Link
                   to="/profile"
-                  onClick={() => setProfileOpen(false)}
+                  onClick={() => {
+                    setContextId('userId', null);
+                    setProfileOpen(false);
+                  }}
                   className="flex items-center gap-2 px-4 py-2 text-sm text-gray-700 hover:bg-gray-50 hover:text-teal-700 transition-colors"
                 >
                   <User size={16} />

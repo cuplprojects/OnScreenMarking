@@ -1,18 +1,19 @@
 import React from 'react';
-import { Outlet, useSearchParams } from 'react-router-dom';
+import { Outlet } from 'react-router-dom';
 import UniversityConfigHeader from './UniversityConfigHeader';
 import { useAuth } from '../context/AuthContext';
 import { ConfigHeaderProvider } from '../context/ConfigHeaderContext';
 import { School, MousePointerClick } from 'lucide-react';
+import { useContextId } from '../utils/urlContext';
 
 export default function ConfigLayout() {
-  const [searchParams] = useSearchParams();
   const { userType, universityId: userUniversityId } = useAuth();
+  const storedUniversityId = useContextId('universityId');
 
   const activeUniversityId =
     userType === 'coordinator'
       ? userUniversityId
-      : searchParams.get('universityId');
+      : storedUniversityId;
 
   return (
     <ConfigHeaderProvider>

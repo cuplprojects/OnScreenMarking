@@ -1,6 +1,7 @@
 import { useState, useCallback, useEffect } from 'react';
 import { useSearchParams, Link } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
+import { setContextId, useContextId } from '../utils/urlContext';
 import { useConfigHeader } from '../context/ConfigHeaderContext';
 import { UniversityConfigTabBar } from '../components/UniversityConfigHeader';
 import projectService from '../services/projectService';
@@ -27,9 +28,8 @@ import {
 import message from '../services/messageService';
 
 export default function ProjectManagement() {
-  const [searchParams] = useSearchParams();
   const { userType, universityId: userUniversityId, hasPermission } = useAuth();
-  const universityIdFromUrl = searchParams.get('universityId');
+  const universityIdFromUrl = useContextId('universityId');
   const activeUniversityId = userType === 'coordinator' ? userUniversityId : universityIdFromUrl;
 
   // Fetch active sessions for the modal
@@ -392,9 +392,8 @@ export default function ProjectManagement() {
                         {project.isActive ? (
                           (hasPermission('CREATE_PAPER') || hasPermission('IMPORT_PAPERS') || hasPermission('UPDATE_PAPER') || hasPermission('MANAGE_SECTIONS')) && (
                             <Link
-                              to={userType === 'admin'
-                                ? `/admin/project-dashboard?projectId=${encryptId(project.projectId)}&tab=papers`
-                                : `/project-dashboard?projectId=${encryptId(project.projectId)}&tab=papers`}
+                              to={userType === 'admin' ? '/admin/project-dashboard?tab=papers' : '/project-dashboard?tab=papers'}
+                              onClick={() => setContextId('projectId', project.projectId)}
                               className="p-2 bg-teal-50 hover:bg-teal-100 text-teal-700 rounded-xl border border-teal-100 transition cursor-pointer"
                               title="Configure Papers & Sections"
                             >
@@ -404,13 +403,14 @@ export default function ProjectManagement() {
                         ) : (
                           (userType === 'admin' || userType === 'coordinator' || hasPermission('VIEW_REPORTS')) && (
                             <Link
-                              to={(() => {
-                                const encProj = encryptId(project.projectId);
+                              to={userType === 'admin' ? '/admin/reports?type=archive-projects' : '/reports?type=archive-projects'}
+                              onClick={() => {
+                                setContextId('projectId', project.projectId, 'reportsProjectId');
                                 const uniId = project.universityId || activeUniversityId;
-                                return userType === 'admin'
-                                  ? `/admin/reports?type=archive-projects&projectId=${encProj}${uniId ? `&universityId=${uniId}` : ''}`
-                                  : `/reports?type=archive-projects&projectId=${encProj}`;
-                              })()}
+                                if (uniId && userType === 'admin') {
+                                  setContextId('universityId', uniId);
+                                }
+                              }}
                               className="p-2 bg-amber-50 hover:bg-amber-100 text-amber-700 rounded-xl border border-amber-200 transition cursor-pointer"
                               title="View Archive Project Report"
                             >

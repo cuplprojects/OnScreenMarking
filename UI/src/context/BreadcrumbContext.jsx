@@ -19,11 +19,15 @@ const routeLabels = {
   '/admin/master-papers': { label: 'Papers', icon: 'FileText' },
   '/admin/import-papers': { label: 'Import Papers', icon: 'UploadCloud' },
   '/admin/section-config': { label: 'Section Configuration', icon: 'Layers' },
+  '/admin/section-masters': { label: 'Sections', icon: 'Layers' },
+  '/section-masters': { label: 'Sections', icon: 'Layers' },
   '/admin/question-types': { label: 'Question Types', icon: 'HelpCircle' },
+  '/question-types': { label: 'Question Types', icon: 'HelpCircle' },
   '/admin/users': { label: 'Users', icon: 'Users' },
   '/admin/role-management': { label: 'Roles & Permissions', icon: 'Shield' },
   '/admin/attendance': { label: 'Attendance', icon: 'Users' },
   '/admin/allocate-scripts': { label: 'Script Allocation', icon: 'Layers' },
+  '/admin/project-dashboard': { label: 'Project Dashboard', icon: 'Layers' },
 
   // Coordinator paths
   '/coordinator/dashboard': { label: 'Dashboard', icon: 'LayoutDashboard' },
@@ -36,6 +40,7 @@ const routeLabels = {
   '/master-papers': { label: 'Papers', icon: 'FileText' },
   '/import-papers': { label: 'Import Papers', icon: 'UploadCloud' },
   '/allocate-scripts': { label: 'Script Allocation', icon: 'Layers' },
+  '/project-dashboard': { label: 'Project Dashboard', icon: 'Layers' },
   '/section-config': { label: 'Section Configuration', icon: 'Layers' },
   '/attendance': { label: 'Attendance', icon: 'Users' },
 
@@ -107,16 +112,11 @@ export function BreadcrumbProvider({ children }) {
              p === '/admin/courses' || p === '/courses' ||
              p === '/admin/subjects' || p === '/subjects' ||
              p === '/admin/sessions' || p === '/sessions' ||
+             p === '/admin/projects' || p === '/projects' ||
+             p === '/admin/question-types' || p === '/question-types' ||
+             p === '/admin/section-masters' || p === '/section-masters' ||
              p === '/admin/master-papers' || p === '/master-papers';
     };
-
-    if (isUniversityConfigPath(path)) {
-      newBreadcrumbs.push({
-        label: 'University Config',
-        path: userType === 'admin' ? '/admin/departments' : '/departments',
-        icon: 'Settings2'
-      });
-    }
 
     // Add current route if it's not dashboard
     if (path !== '/admin/dashboard' && path !== '/coordinator/dashboard' && path !== '/') {

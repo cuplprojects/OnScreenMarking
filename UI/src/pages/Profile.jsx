@@ -27,6 +27,7 @@ import {
   Sparkles
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { useContextId } from '../utils/urlContext';
 import userService from '../services/userService';
 import authService from '../services/authService';
 import subjectService from '../services/subjectService';
@@ -34,9 +35,7 @@ import { useBreadcrumb } from '../context/BreadcrumbContext';
 import { decryptId } from '../utils/encryption';
 
 export default function Profile() {
-  const [searchParams] = useSearchParams();
-  const rawQueryUserId = searchParams.get('userId');
-  const queryUserId = rawQueryUserId ? decryptId(rawQueryUserId) : null;
+  const queryUserId = useContextId('userId');
   const { user: currentUser, userType, updateUser, refreshUser } = useAuth();
   const { setBreadcrumb } = useBreadcrumb();
 

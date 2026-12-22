@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { useSearchParams, useNavigate } from 'react-router-dom';
+import { useLocation } from 'react-router-dom';
 import {
   Search,
   Folder,
@@ -12,6 +12,7 @@ import {
   Hash
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { useContextId } from '../utils/urlContext';
 import { useBreadcrumb } from '../context/BreadcrumbContext';
 import { decryptId, encryptId } from '../utils/encryption';
 import projectService from '../services/projectService';
@@ -22,18 +23,14 @@ import TablePagination from "../components/TablePagination";
 import ColumnFilter from "../components/ColumnFilter";
 
 export default function ImportPapers() {
-  const [searchParams, setSearchParams] = useSearchParams();
-  const navigate = useNavigate();
+  const location = useLocation();
   const { userType, user, hasPermission } = useAuth();
   const userUniversityId = user?.universityId;
-  const universityId = searchParams.get("universityId");
+  const universityId = useContextId("universityId");
   const activeUniversityId = userType === "coordinator" ? userUniversityId : universityId;
   const { setBreadcrumb } = useBreadcrumb();
 
-  const encryptedProjectId = searchParams.get("projectId");
-  const initialTargetProjectId = encryptedProjectId ? (decryptId(encryptedProjectId) || '') : '';
-
-  const [selectedTargetProjectId, setSelectedTargetProjectId] = useState(initialTargetProjectId);
+  const [selectedTargetProjectId, setSelectedTargetProjectId] = useState('');
   const [allProjects, setAllProjects] = useState([]);
   const [loadingProjects, setLoadingProjects] = useState(false);
 
@@ -53,10 +50,8 @@ export default function ImportPapers() {
 
   // Set breadcrumb
   useEffect(() => {
-    const papersPath = userType === 'admin' ? '/admin/papers' : '/papers';
     const currentPath = userType === 'admin' ? '/admin/import-papers-from-project' : '/import-papers-from-project';
     setBreadcrumb([
-      { label: 'Paper Management', path: papersPath, icon: 'FileText' },
       { label: 'Import Papers from Project', path: currentPath, icon: 'Folder' }
     ]);
   }, [userType, setBreadcrumb]);
@@ -82,41 +77,24 @@ export default function ImportPapers() {
     }
   }, [activeUniversityId]);
 
-  // Synchronize URL search params when target project changes
+  // Reset project selections when navigated from sidebar
   useEffect(() => {
-    if (encryptedProjectId) {
-      const decrypted = decryptId(encryptedProjectId);
-      if (decrypted && decrypted !== selectedTargetProjectId) {
-        setSelectedTargetProjectId(decrypted);
-      }
-    } else if (!selectedTargetProjectId) {
+    if (location.state?.fromSidebar) {
       setSelectedTargetProjectId('');
+      setSelectedSourceProject('');
+      setAllProjectPapers([]);
+      setSelectedPaperIds([]);
     }
-  }, [encryptedProjectId]);
+  }, [location.key, location.state]);
 
   const handleTargetProjectChange = (newProjId) => {
     if (!newProjId) {
       setSelectedTargetProjectId('');
-      sessionStorage.removeItem('selectedProjectId');
-      setSearchParams(prev => {
-        const next = new URLSearchParams(prev);
-        next.delete('projectId');
-        return next;
-      });
-      setSelectedSourceProject('');
-      setAllProjectPapers([]);
       setSelectedPaperIds([]);
       return;
     }
 
     setSelectedTargetProjectId(newProjId);
-    sessionStorage.setItem('selectedProjectId', newProjId);
-    const newEncrypted = encryptId(newProjId);
-    setSearchParams(prev => {
-      const next = new URLSearchParams(prev);
-      next.set('projectId', newEncrypted);
-      return next;
-    });
     // Reset source project if it matches new target project
     if (String(selectedSourceProject) === String(newProjId)) {
       setSelectedSourceProject('');
@@ -329,61 +307,22 @@ export default function ImportPapers() {
       <div className="w-full space-y-4">
         {/* Standard Page Header */}
         <div className="bg-white px-4 py-3 rounded-xl border border-gray-100 shadow-sm">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-            {/* Title */}
-            <div>
-              <h1 className="text-xl font-black text-gray-900 tracking-tight flex items-center gap-2">
-                <Folder className="text-teal-700" size={22} />
-                Import Papers from Project
-              </h1>
-              <p className="text-xs text-gray-500 font-medium">
-                Select a target project to import question papers and section configurations from other projects or master papers.
-              </p>
-            </div>
-
-            {/* Target Project Dropdown */}
-            <div className="relative min-w-[200px] sm:min-w-[260px]">
-              {loadingProjects ? (
-                <div className="flex items-center gap-2 text-gray-500 text-xs py-2 px-3 bg-gray-50 rounded-xl border border-gray-200">
-                  <Loader size={14} className="animate-spin text-teal-700" />
-                  <span className="font-semibold">Loading projects...</span>
-                </div>
-              ) : (
-                <div className="relative">
-                  <select
-                    value={selectedTargetProjectId || ''}
-                    onChange={(e) => handleTargetProjectChange(e.target.value)}
-                    className="w-full bg-white border border-gray-200 hover:border-gray-300 focus:border-teal-500 rounded-xl text-xs font-bold text-gray-800 py-2.5 pl-3 pr-8 outline-none appearance-none cursor-pointer shadow-2xs transition-all"
-                  >
-                    <option value="">-- Select Target Project --</option>
-                    {allProjects.map((proj) => (
-                      <option key={proj.projectId} value={proj.projectId}>
-                        {proj.projectName} (PRJ-{proj.projectId})
-                      </option>
-                    ))}
-                  </select>
-                  <ChevronDown size={14} className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none" />
-                </div>
-              )}
-            </div>
+          <div>
+            <h1 className="text-xl font-black text-gray-900 tracking-tight flex items-center gap-2">
+              <Folder className="text-teal-700" size={22} />
+              Import Papers from Project
+            </h1>
+            <p className="text-xs text-gray-500 font-medium">
+              Select source and target projects below to import question papers and section configurations from other projects or master papers.
+            </p>
           </div>
         </div>
 
         {/* Content Down Below */}
-        {!selectedTargetProjectId ? (
-          <div className="bg-white rounded-xl border border-gray-100 shadow-sm p-16 text-center">
-            <div className="w-16 h-16 rounded-2xl bg-teal-50 text-teal-700 flex items-center justify-center mx-auto mb-3 shadow-2xs">
-              <Folder size={32} />
-            </div>
-            <h3 className="text-base font-extrabold text-gray-900 mb-1">Select a Target Project</h3>
-            <p className="text-xs text-gray-500 max-w-md mx-auto font-medium">
-              Please select a project from the dropdown above to view and import papers from other projects or master papers into it.
-            </p>
-          </div>
-        ) : (
-          <div className="bg-white rounded-xl border border-gray-100 shadow-sm overflow-hidden space-y-0">
-            {/* Source Project Controls & Action Bar */}
-            <div className="p-4 sm:p-5 border-b border-gray-100 flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white">
+        <div className="bg-white rounded-xl border border-gray-100 shadow-sm overflow-hidden space-y-0">
+          {/* Source & Target Project Controls & Action Bar */}
+          <div className="p-4 sm:p-5 border-b border-gray-100 flex flex-col xl:flex-row xl:items-center justify-between gap-4 bg-white">
+            <div className="flex flex-wrap items-center gap-4">
               <div className="flex items-center gap-2.5">
                 <span className="text-xs font-extrabold text-gray-500 uppercase tracking-wider shrink-0">
                   Import From:
@@ -404,6 +343,37 @@ export default function ImportPapers() {
                   <ChevronDown size={14} className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none" />
                 </div>
               </div>
+
+              <div className="flex items-center gap-2.5">
+                <span className="text-xs font-extrabold text-gray-500 uppercase tracking-wider shrink-0">
+                  Import To:
+                </span>
+                <div className="relative min-w-[220px]">
+                  {loadingProjects ? (
+                    <div className="flex items-center gap-2 text-gray-500 text-xs py-2.5 px-3 bg-gray-50 rounded-xl border border-gray-200">
+                      <Loader size={14} className="animate-spin text-teal-700" />
+                      <span className="font-semibold">Loading projects...</span>
+                    </div>
+                  ) : (
+                    <>
+                      <select
+                        value={selectedTargetProjectId || ''}
+                        onChange={(e) => handleTargetProjectChange(e.target.value)}
+                        className="w-full bg-gray-50 hover:bg-gray-100/80 border border-gray-200 focus:border-teal-500 focus:bg-white rounded-xl text-xs font-bold text-gray-800 py-2.5 pl-3 pr-8 outline-none appearance-none cursor-pointer shadow-2xs transition-all"
+                      >
+                        <option value="">-- Select Target Project --</option>
+                        {allProjects.map((proj) => (
+                          <option key={proj.projectId} value={proj.projectId}>
+                            {proj.projectName} (PRJ-{proj.projectId})
+                          </option>
+                        ))}
+                      </select>
+                      <ChevronDown size={14} className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none" />
+                    </>
+                  )}
+                </div>
+              </div>
+            </div>
 
               <div className="flex items-center gap-3">
                 {selectedPaperIds.length > 0 && hasPermission('IMPORT_PAPERS') && (
@@ -655,7 +625,6 @@ export default function ImportPapers() {
               </div>
             )}
           </div>
-        )}
       </div>
     </div>
   );

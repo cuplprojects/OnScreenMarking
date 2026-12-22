@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import { NavLink, useLocation } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
+import { setContextId } from '../utils/urlContext';
 import {
   X, LayoutDashboard, School, Building2, GraduationCap, BookOpen,
   Calendar, FileText, Layers, Zap, Users, Shield, Activity, PenTool,
@@ -14,37 +15,13 @@ import { encryptId } from '../utils/encryption';
  */
 function useNavGroups(userType, hasPermission) {
   const location = useLocation();
-  const searchParams = new URLSearchParams(location.search);
-  const isReportsRoute = location.pathname === '/reports' || location.pathname === '/admin/reports';
-  const urlEncryptedProjId = isReportsRoute ? null : searchParams.get('projectId');
-  const urlUniversityId = searchParams.get('universityId');
-
-  const selectedProjectId = sessionStorage.getItem('selectedProjectId');
-  const encryptedProjId = urlEncryptedProjId || (selectedProjectId ? encryptId(selectedProjectId) : '');
-  const univParam = urlUniversityId ? `&universityId=${urlUniversityId}` : '';
-
-  const papersPath =
-    userType === 'admin'
-      ? encryptedProjId ? `/admin/papers?projectId=${encryptedProjId}${univParam}` : '/admin/papers'
-      : encryptedProjId ? `/papers?projectId=${encryptedProjId}${univParam}` : '/papers';
-
-  const allocationPath =
-    userType === 'admin'
-      ? encryptedProjId ? `/admin/project-dashboard?projectId=${encryptedProjId}&tab=allocations${univParam}` : `/admin/project-dashboard?tab=allocations${univParam}`
-      : encryptedProjId ? `/project-dashboard?projectId=${encryptedProjId}&tab=allocations${univParam}` : `/project-dashboard?tab=allocations${univParam}`;
-
-  const importQpPath =
-    userType === 'admin'
-      ? encryptedProjId ? `/admin/import-question-papers?projectId=${encryptedProjId}${univParam}` : '/admin/import-question-papers'
-      : encryptedProjId ? `/import-question-papers?projectId=${encryptedProjId}${univParam}` : '/import-question-papers';
-
-  const importPapersPath =
-    userType === 'admin'
-      ? encryptedProjId ? `/admin/import-papers-from-project?projectId=${encryptedProjId}${univParam}` : '/admin/import-papers-from-project'
-      : encryptedProjId ? `/import-papers-from-project?projectId=${encryptedProjId}${univParam}` : '/import-papers-from-project';
-
   const isAdmin = userType === 'admin';
   const isCoordinator = userType === 'coordinator';
+
+  const papersPath = isAdmin ? '/admin/papers' : '/papers';
+  const allocationPath = isAdmin ? '/admin/project-dashboard?tab=allocations' : '/project-dashboard?tab=allocations';
+  const importQpPath = isAdmin ? '/admin/import-question-papers' : '/import-question-papers';
+  const importPapersPath = isAdmin ? '/admin/import-papers-from-project' : '/import-papers-from-project';
 
   const groups = [];
 
@@ -63,10 +40,10 @@ function useNavGroups(userType, hasPermission) {
     academicItems.push({ label: 'Universities', path: '/admin/universities', icon: School });
   }
   if (hasPermission('READ_SESSION') || hasPermission('READ_PROJECT') || hasPermission('READ_DEPARTMENT')) {
-    academicItems.push({ label: 'Masters', path: isAdmin ? '/admin/sessions' : '/sessions', icon: Settings2 });
+    academicItems.push({ label: 'Academic Setup', path: isAdmin ? '/admin/sessions' : '/sessions', icon: Settings2 });
   }
   if (hasPermission('READ_PROJECT')) {
-    academicItems.push({ label: 'Project Config', path: isAdmin ? '/admin/project-dashboard' : '/project-dashboard', icon: Briefcase });
+    academicItems.push({ label: 'Project Dashboard', path: isAdmin ? '/admin/project-dashboard' : '/project-dashboard', icon: Briefcase });
   }
   // Colleges hidden for all roles
   // if (hasPermission('READ_COLLEGE')) {
@@ -85,26 +62,20 @@ function useNavGroups(userType, hasPermission) {
   // 3. Examination
   const examItems = [];
   if (hasPermission('READ_PAPER') && canReadProjects) {
-    examItems.push({ label: 'Papers', path: papersPath, icon: FileText });
+    examItems.push({ label: 'Papers', path: papersPath, icon: FileText, clearProject: true });
   }
   if ((hasPermission('IMPORT_PAPERS') || hasPermission('CREATE_PAPER')) && canReadProjects) {
-    examItems.push({ label: 'Import Papers from Project', path: importPapersPath, icon: Folder });
+    examItems.push({ label: 'Import Papers from Project', path: importPapersPath, icon: Folder, state: { fromSidebar: true } });
   }
   if ((hasPermission('IMPORT_PAPERS') || hasPermission('CREATE_PAPER') || hasPermission('UPDATE_PAPER')) && canReadProjects) {
     examItems.push({ label: 'Bulk Import Q.P.', path: importQpPath, icon: Upload });
-  }
-  if (hasPermission('MANAGE_SECTIONS')) {
-    examItems.push({ label: 'Section Masters', path: isAdmin ? '/admin/section-masters' : '/section-masters', icon: Layers });
-  }
-  if (hasPermission('MANAGE_QUESTIONS')) {
-    examItems.push({ label: 'Question Types', path: isAdmin ? '/admin/question-types' : '/question-types', icon: Layers });
   }
   if (userType === 'examiner' && hasPermission('READ_SCRIPT')) {
     examItems.push({ label: 'Scripts', path: '/scripts', icon: FileText });
   }
   if (canReadProjects && (isAdmin || isCoordinator || hasPermission('VIEW_REPORTS'))) {
     const reportsPath = isAdmin ? '/admin/reports' : '/reports';
-    examItems.push({ label: 'Reports', path: reportsPath, icon: BarChart3 });
+    examItems.push({ label: 'Reports', path: reportsPath, icon: BarChart3, clearReportsProject: true });
   }
   if (examItems.length > 0) {
     groups.push({ label: 'Examination', items: examItems });
@@ -114,7 +85,7 @@ function useNavGroups(userType, hasPermission) {
   const opsItems = [];
   if (hasPermission('READ_ALLOCATION')) {
     if (isAdmin || (isCoordinator && canReadProjects)) {
-      opsItems.push({ label: 'Script Allocation', path: allocationPath, icon: Zap });
+      opsItems.push({ label: 'Script Allocation', path: allocationPath, icon: Zap, clearProject: true });
     }
     opsItems.push({ label: 'Paper Requests', path: isAdmin ? '/admin/paper-requests' : '/paper-requests', icon: FileCheck });
   }
@@ -202,8 +173,17 @@ export default function NavDrawer({ isOpen, onClose }) {
                     <NavLink
                       key={item.path}
                       to={item.path}
+                      state={item.state}
                       end={item.exact}
-                      onClick={onClose}
+                      onClick={() => {
+                        if (item.clearProject) {
+                          setContextId('projectId', null);
+                        }
+                        if (item.clearReportsProject) {
+                          sessionStorage.removeItem('reportsProjectId');
+                        }
+                        onClose();
+                      }}
                       className={() =>
                         `flex items-center gap-3 px-3 py-2.5 rounded-lg text-[13px] font-medium transition-all group
                         ${isCustomActive

@@ -20,6 +20,7 @@ import {
   ChevronsUpDown
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { setContextId, useContextId } from '../utils/urlContext';
 import { useBreadcrumb } from '../context/BreadcrumbContext';
 import { decryptId } from '../utils/encryption';
 import apiCall from '../services/api';
@@ -28,10 +29,9 @@ import ProjectConfigHeader from '../components/ProjectConfigHeader';
 import ColumnFilter from '../components/ColumnFilter';
 import message from '../services/messageService';
 
-export default function ScriptDeallocation() {
+export default function ScriptDeallocation({ embedded = false }) {
   const [searchParams] = useSearchParams();
-  const encryptedProjectId = searchParams.get('projectId');
-  const projectId = encryptedProjectId ? decryptId(encryptedProjectId) : null;
+  const projectId = useContextId('projectId');
 
   const { userType, hasPermission } = useAuth();
   const { setBreadcrumb } = useBreadcrumb();
@@ -59,10 +59,10 @@ export default function ScriptDeallocation() {
   useEffect(() => {
     setBreadcrumb([
       { label: 'Coordinator Dashboard', path: '/coordinator/dashboard', icon: 'LayoutDashboard' },
-      { label: 'Project Dashboard', path: `/project-dashboard?projectId=${encryptedProjectId}`, icon: 'Layers' },
-      { label: 'Script Deallocation & Overwrite', path: `/deallocate-scripts?projectId=${encryptedProjectId}`, icon: 'Sliders' }
+      { label: 'Project Dashboard', path: '/project-dashboard', icon: 'Layers' },
+      { label: 'Script Deallocation & Overwrite', path: '/deallocate-scripts', icon: 'Sliders' }
     ]);
-  }, [encryptedProjectId]);
+  }, []);
 
   // Load project papers for dropdown filter options
   useEffect(() => {
@@ -335,12 +335,14 @@ export default function ScriptDeallocation() {
       <div className="w-full space-y-6">
         
         {/* Header Section */}
-        <div className="bg-white rounded-2xl border border-gray-200/80 p-4 shadow-sm">
-          <ProjectConfigHeader 
-            title="Script Deallocation & Overwrite Manager"
-            titleIcon={<Sliders size={18} />}
-          />
-        </div>
+        {!embedded && (
+          <div className="bg-white rounded-2xl border border-gray-200/80 p-4 shadow-sm">
+            <ProjectConfigHeader 
+              title="Script Deallocation & Overwrite Manager"
+              titleIcon={<Sliders size={18} />}
+            />
+          </div>
+        )}
 
         {/* Project-Wise KPI Summary Cards */}
         <div className="grid grid-cols-2 md:grid-cols-4 gap-4">

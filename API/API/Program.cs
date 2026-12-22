@@ -277,6 +277,19 @@ using (var scope = app.Services.CreateScope())
             SELECT COUNT(*)
             FROM INFORMATION_SCHEMA.COLUMNS
             WHERE TABLE_SCHEMA = DATABASE()
+              AND TABLE_NAME = 'Universities'
+              AND COLUMN_NAME = 'PaperCodeCatch';";
+        var paperCodeCatchColCount = Convert.ToInt32(cmd.ExecuteScalar());
+        if (paperCodeCatchColCount == 0)
+        {
+            cmd.CommandText = "ALTER TABLE `Universities` ADD COLUMN `PaperCodeCatch` tinyint(1) NOT NULL DEFAULT 0;";
+            cmd.ExecuteNonQuery();
+        }
+
+        cmd.CommandText = @"
+            SELECT COUNT(*)
+            FROM INFORMATION_SCHEMA.COLUMNS
+            WHERE TABLE_SCHEMA = DATABASE()
               AND TABLE_NAME = 'Projects'
               AND COLUMN_NAME = 'AutoAllocationEnabled';";
         var autoAllocColCount = Convert.ToInt32(cmd.ExecuteScalar());
